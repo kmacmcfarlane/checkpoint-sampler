@@ -63,15 +63,11 @@ config.yaml
 
 # Claude sandbox local config (gitignored; use .claude-sandbox/config.yaml.example as template)
 
-# Backlog and worktree tools use python
+# Backlog tool uses python
 .claude-sandbox/scripts/backlog/__pycache__/
-.claude-sandbox/scripts/worktree/__pycache__/
 
 # E2E parallel test artifacts
 .e2e/
-
-# Worktrees (agent parallel execution)
-.worktrees/
 
 # Backlog lock file (agent concurrency)
 .claude-sandbox/agent/backlog.lock
