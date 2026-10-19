@@ -45,7 +45,6 @@ data/
 .env
 .env.*
 !.env.example
-!.claude-sandbox/env.example
 
 # Logs
 *.log
@@ -61,23 +60,13 @@ venv/
 config.yaml
 !test-fixtures/config.yaml
 
-# Claude sandbox local config (gitignored; use .claude-sandbox/config.yaml.example as template)
-
-# Backlog tool uses python
-.claude-sandbox/scripts/backlog/__pycache__/
-
 # E2E parallel test artifacts
 .e2e/
-
-# Backlog lock file (agent concurrency)
-.claude-sandbox/agent/backlog.lock
 
 # dir-env
 .envrc
 .direnv/
-.claude-sandbox/env
-.claude-sandbox/temp/
-.claude-sandbox/ralph/
-!.claude-sandbox/config.yaml.example
-!.claude-sandbox/Dockerfile
-!.claude-sandbox/config.yaml
+
+# Agent metadata: the .claude-sandbox sidecar repo and the work-item store
+/.claude-sandbox/
+/.work-items/
