@@ -466,5 +466,118 @@ var _ = Describe("WorkflowLoader", func() {
 			Expect(wf.ValidationState).To(Equal(model.ValidationStateValid))
 			Expect(wf.Roles).To(HaveLen(10))
 		})
+
+		// S-181: a sigma_split node needs a positive whole-number cs_polish_steps.
+		DescribeTable("checks cs_polish_steps on sigma_split nodes",
+			func(meta map[string]interface{}, expected model.ValidationState) {
+				meta["cs_role"] = "sigma_split"
+				workflow := map[string]interface{}{
+					"1": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": "save_image"}},
+					"2": map[string]interface{}{"inputs": map[string]interface{}{"step": 0}, "_meta": meta},
+				}
+				data, _ := json.Marshal(workflow)
+				Expect(os.WriteFile(filepath.Join(workflowDir, "split.json"), data, 0644)).To(Succeed())
+
+				wf, err := loader.Get(ctx, "split.json")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(wf.ValidationState).To(Equal(expected))
+				if expected == model.ValidationStateInvalid {
+					Expect(wf.Warnings).To(ContainElement(ContainSubstring("cs_polish_steps")))
+				}
+			},
+			Entry("valid count", map[string]interface{}{"cs_polish_steps": 2}, model.ValidationStateValid),
+			Entry("missing", map[string]interface{}{}, model.ValidationStateInvalid),
+			Entry("zero", map[string]interface{}{"cs_polish_steps": 0}, model.ValidationStateInvalid),
+			Entry("fraction", map[string]interface{}{"cs_polish_steps": 1.5}, model.ValidationStateInvalid),
+			Entry("string", map[string]interface{}{"cs_polish_steps": "2"}, model.ValidationStateInvalid),
+		)
+	})
+
+	// S-181: one node may carry several roles.
+	Describe("cs_role lists", func() {
+		It("records every role in a list on the node", func() {
+			workflow := map[string]interface{}{
+				"1": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": "save_image"}},
+				"2": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": []interface{}{"sampler", "latent_image"}}},
+				"3": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": "sampler"}},
+			}
+			data, _ := json.Marshal(workflow)
+			Expect(os.WriteFile(filepath.Join(workflowDir, "multi.json"), data, 0644)).To(Succeed())
+
+			wf, err := loader.Get(ctx, "multi.json")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(wf.ValidationState).To(Equal(model.ValidationStateValid))
+			Expect(wf.Roles["sampler"]).To(ConsistOf("2", "3"))
+			Expect(wf.Roles["latent_image"]).To(ConsistOf("2"))
+		})
+
+		It("skips empty and non-string entries and warns about unknown ones", func() {
+			workflow := map[string]interface{}{
+				"1": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": []interface{}{"save_image", "", 7, "bogus"}}},
+			}
+			data, _ := json.Marshal(workflow)
+			Expect(os.WriteFile(filepath.Join(workflowDir, "odd.json"), data, 0644)).To(Succeed())
+
+			wf, err := loader.Get(ctx, "odd.json")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(wf.Roles).To(HaveLen(2))
+			Expect(wf.Roles).To(HaveKey("save_image"))
+			Expect(wf.Warnings).To(ContainElement(ContainSubstring(`unknown cs_role "bogus"`)))
+		})
+	})
+
+	// S-181: every template shipped in workflows/ loads and validates.
+	Describe("shipped workflow templates", func() {
+		It("are all valid with no warnings", func() {
+			shipped := service.NewWorkflowLoader(filepath.Join("..", "..", "..", "workflows"), logger)
+			templates, err := shipped.List(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(templates).NotTo(BeEmpty())
+			for _, tpl := range templates {
+				Expect(tpl.ValidationState).To(Equal(model.ValidationStateValid), tpl.Name)
+				Expect(tpl.Warnings).To(BeEmpty(), tpl.Name)
+			}
+		})
+
+		DescribeTable("Ideogram 4 templates split at the preset's polish steps and read the caption path",
+			func(name string, steps, polish int) {
+				shipped := service.NewWorkflowLoader(filepath.Join("..", "..", "..", "workflows"), logger)
+				tpl, err := shipped.Get(ctx, name)
+				Expect(err).NotTo(HaveOccurred())
+				splitNodes := tpl.Roles[string(model.CSRoleSigmaSplit)]
+				Expect(splitNodes).To(HaveLen(1))
+				n, err := service.PolishSteps(tpl.Workflow, splitNodes[0])
+				Expect(err).NotTo(HaveOccurred())
+				Expect(n).To(Equal(polish))
+				Expect(tpl.Roles[string(model.CSRolePolishGuider)]).To(HaveLen(1))
+				Expect(tpl.Roles[string(model.CSRoleLoraLoader)]).To(HaveLen(1))
+				Expect(service.PromptJSONPath(tpl)).To(Equal("high_level_description"))
+				sched := tpl.Workflow["9"].(map[string]interface{})["inputs"].(map[string]interface{})
+				Expect(sched["steps"]).To(BeEquivalentTo(steps))
+			},
+			Entry("default-20", "ideogram4-lora-default-20.json", 20, 2),
+			Entry("quality-48", "ideogram4-lora-quality-48.json", 48, 3),
+			Entry("turbo-12", "ideogram4-lora-turbo-12.json", 12, 1),
+		)
+	})
+
+	Describe("PromptJSONPath", func() {
+		It("returns the positive prompt node's cs_prompt_json_path", func() {
+			tpl := model.WorkflowTemplate{
+				Workflow: map[string]interface{}{
+					"6": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": "positive_prompt", "cs_prompt_json_path": "high_level_description"}},
+				},
+				Roles: map[string][]string{"positive_prompt": {"6"}},
+			}
+			Expect(service.PromptJSONPath(tpl)).To(Equal("high_level_description"))
+		})
+
+		It("returns empty when no positive prompt node sets one", func() {
+			tpl := model.WorkflowTemplate{
+				Workflow: map[string]interface{}{"6": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": "positive_prompt"}}},
+				Roles:    map[string][]string{"positive_prompt": {"6"}},
+			}
+			Expect(service.PromptJSONPath(tpl)).To(Equal(""))
+		})
 	})
 })

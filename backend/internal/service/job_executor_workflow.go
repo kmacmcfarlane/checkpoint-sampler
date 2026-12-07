@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,7 @@ func (e *JobExecutor) substituteWorkflow(template model.WorkflowTemplate, job mo
 	// Substitute values for each cs_role
 	for role, nodeIDs := range template.Roles {
 		for _, nodeID := range nodeIDs {
-			if err := e.substituteNode(cloned, nodeID, role, job, item); err != nil {
+			if err := e.substituteNode(cloned, template.Workflow, nodeID, role, job, item); err != nil {
 				return nil, fmt.Errorf("substituting node %s (role %s): %w", nodeID, role, err)
 			}
 		}
@@ -38,7 +39,15 @@ func (e *JobExecutor) substituteWorkflow(template model.WorkflowTemplate, job mo
 }
 
 // substituteNode substitutes values in a workflow node based on its cs_role.
-func (e *JobExecutor) substituteNode(workflow map[string]interface{}, nodeID string, role string, job model.SampleJob, item model.SampleJobItem) error {
+// workflow is the clone being filled in; original is the unmodified template,
+// read where a role needs a value the template itself sets (polish_guider).
+//
+// S-181: the sampler, latent_image and lora_loader roles set only the inputs
+// the node actually has, so they can tag the separate nodes of a custom-sampler
+// graph (RandomNoise, a scheduler, KSamplerSelect, a guider) or a model-only
+// LoRA loader; a KSampler, EmptyLatentImage or LoraLoader has every input and
+// is filled in exactly as before.
+func (e *JobExecutor) substituteNode(workflow map[string]interface{}, original map[string]interface{}, nodeID string, role string, job model.SampleJob, item model.SampleJobItem) error {
 	node, ok := workflow[nodeID].(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("node %s is not a map", nodeID)
@@ -75,8 +84,10 @@ func (e *JobExecutor) substituteNode(workflow map[string]interface{}, nodeID str
 			return fmt.Errorf("lora_name is empty for item %s (checkpoint %s) — path matching likely failed", item.ID, item.CheckpointFilename)
 		}
 		inputs["lora_name"] = item.LoraModelPath
-		inputs["strength_model"] = item.StrengthModel
-		inputs["strength_clip"] = item.StrengthClip
+		setRoleInputs(inputs, []roleInput{
+			{key: "strength_model", value: item.StrengthModel},
+			{key: "strength_clip", value: item.StrengthClip},
+		})
 	case model.CSRoleCLIPLoader:
 		// S-157: prefer the per-item text encoder (multi-value dimension); fall
 		// back to the job-level value for backward compatibility.
@@ -98,11 +109,14 @@ func (e *JobExecutor) substituteNode(workflow map[string]interface{}, nodeID str
 			inputs["vae_name"] = vae
 		}
 	case model.CSRoleSampler:
-		inputs["seed"] = item.Seed
-		inputs["steps"] = item.Steps
-		inputs["cfg"] = item.CFG
-		inputs["sampler_name"] = item.SamplerName
-		inputs["scheduler"] = item.Scheduler
+		setRoleInputs(inputs, []roleInput{
+			{key: "seed", value: item.Seed},
+			{key: "noise_seed", value: item.Seed, aliasOnly: true}, // RandomNoise
+			{key: "steps", value: item.Steps},
+			{key: "cfg", value: item.CFG},
+			{key: "sampler_name", value: item.SamplerName},
+			{key: "scheduler", value: item.Scheduler},
+		})
 	case model.CSRolePositivePrompt:
 		inputs["text"] = item.PromptText
 	case model.CSRoleNegativePrompt:
@@ -122,9 +136,30 @@ func (e *JobExecutor) substituteNode(workflow map[string]interface{}, nodeID str
 			inputs["shift"] = *shift
 		}
 	case model.CSRoleLatentImage:
-		inputs["width"] = item.Width
-		inputs["height"] = item.Height
-		inputs["batch_size"] = 1
+		setRoleInputs(inputs, []roleInput{
+			{key: "width", value: item.Width},
+			{key: "height", value: item.Height},
+			{key: "batch_size", value: 1},
+		})
+	case model.CSRoleSigmaSplit:
+		// S-181: split the schedule so the last cs_polish_steps steps form the
+		// polish phase: SplitSigmas.step = steps - polish steps.
+		polish, err := PolishSteps(workflow, nodeID)
+		if err != nil {
+			return err
+		}
+		if item.Steps <= polish {
+			return fmt.Errorf("steps %d must be greater than the %d polish steps of sigma_split node %s", item.Steps, polish, nodeID)
+		}
+		inputs["step"] = item.Steps - polish
+	case model.CSRolePolishGuider:
+		// S-181: the polish phase runs at min(item cfg, the template's cfg), so
+		// the template's value caps it and a cfg of 1 stays 1 throughout.
+		capCFG, err := templateCFG(original, nodeID)
+		if err != nil {
+			return err
+		}
+		inputs["cfg"] = math.Min(item.CFG, capCFG)
 	case model.CSRoleSaveImage:
 		// Generate a prefix for the output filename, accounting for base model in LoRA jobs
 		prefix := e.generateFilenamePrefixForJob(job, item)
@@ -137,6 +172,47 @@ func (e *JobExecutor) substituteNode(workflow map[string]interface{}, nodeID str
 	}
 
 	return nil
+}
+
+// roleInput is one input a role substitutes. An aliasOnly input is set only
+// when the node already has it (an alternative name for another input).
+type roleInput struct {
+	key       string
+	value     interface{}
+	aliasOnly bool
+}
+
+// setRoleInputs fills in a role's inputs (S-181). When the node already has any
+// of them, only the ones it has are set, so a role can tag a node that takes
+// part of its values (RandomNoise takes only the seed, as noise_seed). When it
+// has none (a template that leaves them to substitution), every non-alias
+// input is set, as before S-181.
+func setRoleInputs(inputs map[string]interface{}, values []roleInput) {
+	anyPresent := false
+	for _, v := range values {
+		if _, ok := inputs[v.key]; ok {
+			anyPresent = true
+			break
+		}
+	}
+	for _, v := range values {
+		_, present := inputs[v.key]
+		if present || (!anyPresent && !v.aliasOnly) {
+			inputs[v.key] = v.value
+		}
+	}
+}
+
+// templateCFG returns the literal cfg input of a node in the unmodified
+// template, which a polish_guider uses as its cap.
+func templateCFG(original map[string]interface{}, nodeID string) (float64, error) {
+	node, _ := original[nodeID].(map[string]interface{})
+	inputs, _ := node["inputs"].(map[string]interface{})
+	cfg, ok := inputs["cfg"].(float64)
+	if !ok {
+		return 0, fmt.Errorf("polish_guider node %s has no numeric cfg input in the template", nodeID)
+	}
+	return cfg, nil
 }
 
 // resolveBaseModelUNET translates a curated base_model_dir relative path into

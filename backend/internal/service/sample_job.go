@@ -332,6 +332,15 @@ func (s *SampleJobService) Create(trainingRunName string, checkpoints []model.Ch
 			}).Warn("workflow does not contain a lora_loader node")
 			return model.SampleJob{}, fmt.Errorf("workflow %q does not contain a lora_loader node; LoRA runs require a lora-capable workflow", study.WorkflowTemplate)
 		}
+		// S-181: a template with a polish phase needs more steps than it polishes.
+		if err := checkPolishSteps(wf, study.Steps); err != nil {
+			s.logger.WithFields(logrus.Fields{
+				"training_run_name": trainingRunName,
+				"workflow_template": study.WorkflowTemplate,
+				"error":             err.Error(),
+			}).Warn("study steps too few for the workflow's polish phase")
+			return model.SampleJob{}, err
+		}
 	}
 
 	// Calculate total items: checkpoints × images per checkpoint
@@ -392,7 +401,18 @@ func (s *SampleJobService) Create(trainingRunName string, checkpoints []model.Ch
 	// in memory first; the job and its items are then persisted atomically in a
 	// single transaction below. This prevents an orphaned job row from being left
 	// behind if any individual item insert fails mid-loop (B-147).
-	items := s.expandJobItems(jobID, checkpoints, study, isLoRA)
+	// S-181: apply the study's prompt prefix up front, JSON-aware, so a prompt
+	// that cannot take the prefix rejects the job instead of failing every item.
+	promptTexts, err := s.resolvePromptTexts(study)
+	if err != nil {
+		s.logger.WithFields(logrus.Fields{
+			"study_id":          studyID,
+			"workflow_template": study.WorkflowTemplate,
+			"error":             err.Error(),
+		}).Warn("study prompts cannot take the prompt prefix")
+		return model.SampleJob{}, err
+	}
+	items := s.expandJobItems(jobID, checkpoints, study, isLoRA, promptTexts)
 	s.logger.WithFields(logrus.Fields{
 		"sample_job_id": jobID,
 		"item_count":    len(items),
@@ -466,10 +486,65 @@ func (s *SampleJobService) Create(trainingRunName string, checkpoints []model.Ch
 	return job, nil
 }
 
+// checkPolishSteps rejects study steps that leave a sigma_split template no main
+// phase: every steps value must exceed the node's cs_polish_steps (S-181).
+func checkPolishSteps(wf model.WorkflowTemplate, steps []int) error {
+	for _, nodeID := range wf.Roles[string(model.CSRoleSigmaSplit)] {
+		polish, err := PolishSteps(wf.Workflow, nodeID)
+		if err != nil {
+			return fmt.Errorf("workflow %q: %w", wf.Name, err)
+		}
+		for _, st := range steps {
+			if st <= polish {
+				return fmt.Errorf("workflow %q polishes the last %d steps, so every steps value must be greater than %d (got %d)", wf.Name, polish, polish, st)
+			}
+		}
+	}
+	return nil
+}
+
+// resolvePromptTexts returns each study prompt with the study's prompt prefix
+// applied (S-181). Plain-text prompts get the prefix in front, as before; a JSON
+// prompt gets it inside the string field named by the workflow template's
+// cs_prompt_json_path. The template is only loaded when a JSON prompt meets a
+// non-empty prefix.
+func (s *SampleJobService) resolvePromptTexts(study model.Study) ([]string, error) {
+	needsPath := false
+	if study.PromptPrefix != "" {
+		for _, prompt := range study.Prompts {
+			if model.IsJSONPrompt(prompt.Text) {
+				needsPath = true
+				break
+			}
+		}
+	}
+
+	jsonPath := ""
+	if needsPath && s.workflowChecker != nil {
+		wf, err := s.workflowChecker.Get(context.Background(), study.WorkflowTemplate)
+		if err != nil {
+			return nil, fmt.Errorf("loading workflow for the prompt prefix: %w", err)
+		}
+		jsonPath = PromptJSONPath(wf)
+	}
+
+	texts := make([]string, len(study.Prompts))
+	for i, prompt := range study.Prompts {
+		text, err := model.JoinPromptPrefixAtPath(study.PromptPrefix, prompt.Text, jsonPath)
+		if err != nil {
+			return nil, fmt.Errorf("prompt %q: %w", prompt.Name, err)
+		}
+		texts[i] = text
+	}
+	return texts, nil
+}
+
 // expandJobItems generates all work items for a job by expanding the study parameters across checkpoints.
 // For LoRA training runs, lora_strength_pairs are included in the Cartesian product.
 // For non-LoRA runs, strength is treated as a single [{1.0, 1.0}] (no expansion).
-func (s *SampleJobService) expandJobItems(jobID string, checkpoints []model.Checkpoint, study model.Study, isLoRA bool) []model.SampleJobItem {
+// promptTexts holds each study prompt's final text, prefix applied, in
+// study.Prompts order (see resolvePromptTexts).
+func (s *SampleJobService) expandJobItems(jobID string, checkpoints []model.Checkpoint, study model.Study, isLoRA bool, promptTexts []string) []model.SampleJobItem {
 	var items []model.SampleJobItem
 	now := time.Now().UTC()
 
@@ -508,9 +583,8 @@ func (s *SampleJobService) expandJobItems(jobID string, checkpoints []model.Chec
 
 	for _, checkpoint := range checkpoints {
 		// Iterate over all parameter combinations using sampler/scheduler pairs
-		for _, prompt := range study.Prompts {
-			// Apply prompt prefix using smart separator logic
-			promptText := model.JoinPromptPrefix(study.PromptPrefix, prompt.Text)
+		for promptIdx, prompt := range study.Prompts {
+			promptText := promptTexts[promptIdx]
 			for _, steps := range study.Steps {
 				for _, cfg := range study.CFGs {
 					for _, pair := range study.SamplerSchedulerPairs {

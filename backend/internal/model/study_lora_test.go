@@ -134,7 +134,7 @@ var _ = Describe("TooManyItemsError", func() {
 var _ = Describe("cs_role helpers", func() {
 	It("lists every known role exactly once", func() {
 		roles := model.KnownCSRoles()
-		Expect(roles).To(HaveLen(10))
+		Expect(roles).To(HaveLen(12))
 		Expect(roles).To(ConsistOf(
 			model.CSRoleSaveImage,
 			model.CSRoleUNETLoader,
@@ -146,6 +146,8 @@ var _ = Describe("cs_role helpers", func() {
 			model.CSRoleShift,
 			model.CSRoleLatentImage,
 			model.CSRoleLoraLoader,
+			model.CSRoleSigmaSplit,
+			model.CSRolePolishGuider,
 		))
 
 		seen := map[model.CSRole]bool{}
@@ -170,6 +172,8 @@ var _ = Describe("cs_role helpers", func() {
 		Entry("shift", "shift", true),
 		Entry("latent_image", "latent_image", true),
 		Entry("lora_loader", "lora_loader", true),
+		Entry("sigma_split", "sigma_split", true),
+		Entry("polish_guider", "polish_guider", true),
 		Entry("unknown role", "not_a_role", false),
 		Entry("empty string", "", false),
 		Entry("is case sensitive", "Save_Image", false),

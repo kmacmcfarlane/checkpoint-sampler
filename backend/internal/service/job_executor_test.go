@@ -1307,6 +1307,101 @@ var _ = Describe("JobExecutor", func() {
 			Expect(inputs1["unet_name"]).To(Equal("models/checkpoints/checkpoint.safetensors"))
 		})
 
+		// S-181: an Ideogram 4 custom-sampler graph spreads the sampler values over
+		// several nodes, splits the schedule for a polish phase, and loads the LoRA
+		// model-only. Roles fill in only the inputs each node has.
+		Describe("custom-sampler graphs (S-181)", func() {
+			ideogram := func(polishCFG float64) model.WorkflowTemplate {
+				node := func(inputs map[string]interface{}, meta map[string]interface{}) map[string]interface{} {
+					return map[string]interface{}{"inputs": inputs, "_meta": meta}
+				}
+				return model.WorkflowTemplate{
+					Name: "ideogram4.json",
+					Workflow: map[string]interface{}{
+						"noise":  node(map[string]interface{}{"noise_seed": 0}, map[string]interface{}{"cs_role": "sampler"}),
+						"sched":  node(map[string]interface{}{"steps": 20, "width": 1024, "height": 1024, "mu": 0.0, "std": 1.75}, map[string]interface{}{"cs_role": []interface{}{"sampler", "latent_image"}}),
+						"select": node(map[string]interface{}{"sampler_name": "euler"}, map[string]interface{}{"cs_role": "sampler"}),
+						"guider": node(map[string]interface{}{"cfg": 7.0, "model": []interface{}{"lora", 0}}, map[string]interface{}{"cs_role": "sampler"}),
+						"polish": node(map[string]interface{}{"cfg": polishCFG, "model": []interface{}{"lora", 0}}, map[string]interface{}{"cs_role": "polish_guider"}),
+						"split":  node(map[string]interface{}{"step": 18, "sigmas": []interface{}{"sched", 0}}, map[string]interface{}{"cs_role": "sigma_split", "cs_polish_steps": 2.0}),
+						"latent": node(map[string]interface{}{"width": 1024, "height": 1024, "batch_size": 1}, map[string]interface{}{"cs_role": "latent_image"}),
+						"lora":   node(map[string]interface{}{"lora_name": "", "strength_model": 1.0, "model": []interface{}{"unet", 0}}, map[string]interface{}{"cs_role": "lora_loader"}),
+						"save":   node(map[string]interface{}{"filename_prefix": "x"}, map[string]interface{}{"cs_role": "save_image"}),
+					},
+					Roles: map[string][]string{
+						"sampler":       {"noise", "sched", "select", "guider"},
+						"latent_image":  {"sched", "latent"},
+						"polish_guider": {"polish"},
+						"sigma_split":   {"split"},
+						"lora_loader":   {"lora"},
+						"save_image":    {"save"},
+					},
+				}
+			}
+			inputsOf := func(result map[string]interface{}, id string) map[string]interface{} {
+				return result[id].(map[string]interface{})["inputs"].(map[string]interface{})
+			}
+			item := model.SampleJobItem{
+				Seed: 42, Steps: 48, CFG: 7.0, SamplerName: "euler", Scheduler: "simple",
+				Width: 1344, Height: 768, LoraModelPath: "ideogram4/r01/r01-step00000250.safetensors",
+				StrengthModel: 0.8, StrengthClip: 0.5,
+			}
+
+			It("sets only the inputs each node has", func() {
+				result, err := executor.substituteWorkflow(ideogram(3.0), model.SampleJob{ID: "job-1"}, item)
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(inputsOf(result, "noise")).To(Equal(map[string]interface{}{"noise_seed": int64(42)}))
+				Expect(inputsOf(result, "sched")).To(Equal(map[string]interface{}{"steps": 48, "width": 1344, "height": 768, "mu": 0.0, "std": 1.75}))
+				Expect(inputsOf(result, "select")).To(Equal(map[string]interface{}{"sampler_name": "euler"}))
+				Expect(inputsOf(result, "guider")).To(HaveKeyWithValue("cfg", 7.0))
+				Expect(inputsOf(result, "guider")).To(HaveKeyWithValue("model", []interface{}{"lora", float64(0)})) // the clone round-trips through JSON
+				Expect(inputsOf(result, "latent")).To(Equal(map[string]interface{}{"width": 1344, "height": 768, "batch_size": 1}))
+			})
+
+			It("loads a model-only LoRA without adding strength_clip", func() {
+				result, err := executor.substituteWorkflow(ideogram(3.0), model.SampleJob{ID: "job-1"}, item)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(inputsOf(result, "lora")).To(HaveKeyWithValue("lora_name", "ideogram4/r01/r01-step00000250.safetensors"))
+				Expect(inputsOf(result, "lora")).To(HaveKeyWithValue("strength_model", 0.8))
+				Expect(inputsOf(result, "lora")).NotTo(HaveKey("strength_clip"))
+			})
+
+			It("splits the schedule so the last cs_polish_steps steps are the polish phase", func() {
+				result, err := executor.substituteWorkflow(ideogram(3.0), model.SampleJob{ID: "job-1"}, item)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(inputsOf(result, "split")).To(HaveKeyWithValue("step", 46))
+			})
+
+			It("rejects steps that leave no main phase", func() {
+				short := item
+				short.Steps = 2
+				_, err := executor.substituteWorkflow(ideogram(3.0), model.SampleJob{ID: "job-1"}, short)
+				Expect(err).To(MatchError(ContainSubstring("must be greater than the 2 polish steps")))
+			})
+
+			DescribeTable("runs the polish phase at min(cfg, the template's cfg)",
+				func(itemCFG, templateCFG, expected float64) {
+					it := item
+					it.CFG = itemCFG
+					result, err := executor.substituteWorkflow(ideogram(templateCFG), model.SampleJob{ID: "job-1"}, it)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(inputsOf(result, "polish")).To(HaveKeyWithValue("cfg", expected))
+				},
+				Entry("main cfg above the cap", 7.0, 3.0, 3.0),
+				Entry("cfg 1 overfit check stays 1", 1.0, 3.0, 1.0),
+				Entry("main cfg between", 2.5, 3.0, 2.5),
+			)
+
+			It("does not change the template", func() {
+				tpl := ideogram(3.0)
+				_, err := executor.substituteWorkflow(tpl, model.SampleJob{ID: "job-1"}, item)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(inputsOf(tpl.Workflow, "split")).To(HaveKeyWithValue("step", 18))
+				Expect(inputsOf(tpl.Workflow, "polish")).To(HaveKeyWithValue("cfg", 3.0))
+			})
+		})
+
 		// B-141: substituteWorkflow rejects empty lora_name to prevent submitting invalid workflows.
 		It("returns error when lora_name is empty", func() {
 			job := model.SampleJob{ID: "job-lora-empty"}

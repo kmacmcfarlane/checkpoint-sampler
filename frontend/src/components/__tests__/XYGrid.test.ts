@@ -1257,6 +1257,24 @@ describe('XYGrid', () => {
       expect(wrapper.text()).toContain(promptTextMap.forest)
     })
 
+    // S-181: Ideogram 4 JSON caption prompts are shown pretty-printed.
+    it('shows a JSON caption prompt pretty-printed in the header tooltip', async () => {
+      const caption = '{"high_level_description":"psai4rt. A forest.","style_description":{"aesthetics":"surreal"}}'
+      const wrapper = mountGrid({
+        dimensions: [promptDimension, yDimension],
+        images: promptImages,
+        xDimensionName: 'prompt_name',
+        yDimensionName: 'step',
+        promptTextMap: { forest: caption, city: 'plain text' },
+      })
+
+      const tooltips = wrapper.findAllComponents(NTooltip)
+      tooltips[0].vm.setShow(true)
+      await wrapper.vm.$nextTick()
+      expect(wrapper.text()).toContain('"high_level_description": "psai4rt. A forest."')
+      expect(tooltips[0].props('contentStyle')).toContain('pre-wrap')
+    })
+
     it('AC: non-prompt dimension headers show no tooltip, even when a value coincidentally matches a map key', () => {
       // 'seed' values ('42', '123') are not prompt names, but pass a map with a coincidental key
       // to prove the gating is on dimension identity, not merely on map membership.

@@ -5,6 +5,7 @@ import { useImageCubeStore } from '../stores/imageCube'
 import type { DebugCellInfo, GridNavItem, ImageClickContext } from './types'
 import ImageCell from './ImageCell.vue'
 import SliderBar from './SliderBar.vue'
+import { formatPromptForDisplay } from '../lib/promptFormat'
 
 /** Dimension names that identify the "prompt" dimension (metadata field prompt_name). */
 const PROMPT_DIMENSION_NAMES = new Set(['prompt', 'prompt_name'])
@@ -73,8 +74,13 @@ function isPromptDimension(dimensionName: string | undefined): boolean {
  */
 function getHeaderTooltip(dimensionName: string | undefined, value: string): string | undefined {
   if (!isPromptDimension(dimensionName)) return undefined
-  return promptTextLookup.value.get(value)
+  const text = promptTextLookup.value.get(value)
+  // S-181: a JSON caption prompt (Ideogram 4) is shown pretty-printed.
+  return text === undefined ? undefined : formatPromptForDisplay(text)
 }
+
+/** Tooltip content style: wraps plain text; keeps JSON indentation and scrolls long prompts (S-181). */
+const PROMPT_TOOLTIP_STYLE = 'white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow-y: auto;'
 
 /**
  * Precomputed map of cellKey → image for every combination of current x/y values.
@@ -286,7 +292,7 @@ const flatGridStyle = computed(() => ({
           trigger="hover"
           :disabled="!getHeaderTooltip(xDimension!.name, xVal)"
           :width="280"
-          content-style="white-space: normal; word-break: break-word;"
+          :content-style="PROMPT_TOOLTIP_STYLE"
         >
           <template #trigger>
             <div
@@ -319,7 +325,7 @@ const flatGridStyle = computed(() => ({
             trigger="hover"
             :disabled="!getHeaderTooltip(yDimension!.name, yVal)"
             :width="280"
-            content-style="white-space: normal; word-break: break-word;"
+            :content-style="PROMPT_TOOLTIP_STYLE"
           >
             <template #trigger>
               <div

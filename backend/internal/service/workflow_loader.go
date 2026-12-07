@@ -154,23 +154,22 @@ func (l *WorkflowLoader) extractRoles(template *model.WorkflowTemplate) {
 			continue
 		}
 
-		role, ok := meta["cs_role"].(string)
-		if !ok || role == "" {
-			continue
-		}
+		// S-181: cs_role is a string, or a list of strings when one node carries
+		// several roles (e.g. Ideogram4Scheduler takes both steps and size).
+		for _, role := range nodeRoles(meta[model.MetaKeyCSRole]) {
+			// Record the role and node ID
+			template.Roles[role] = append(template.Roles[role], nodeID)
 
-		// Record the role and node ID
-		template.Roles[role] = append(template.Roles[role], nodeID)
-
-		// Check if it's a known role
-		if !model.IsKnownRole(role) {
-			warning := fmt.Sprintf("unknown cs_role %q on node %s", role, nodeID)
-			template.Warnings = append(template.Warnings, warning)
-			l.logger.WithFields(logrus.Fields{
-				"workflow": template.Name,
-				"node_id":  nodeID,
-				"cs_role":  role,
-			}).Warn("unknown cs_role value")
+			// Check if it's a known role
+			if !model.IsKnownRole(role) {
+				warning := fmt.Sprintf("unknown cs_role %q on node %s", role, nodeID)
+				template.Warnings = append(template.Warnings, warning)
+				l.logger.WithFields(logrus.Fields{
+					"workflow": template.Name,
+					"node_id":  nodeID,
+					"cs_role":  role,
+				}).Warn("unknown cs_role value")
+			}
 		}
 	}
 
@@ -189,8 +188,79 @@ func (l *WorkflowLoader) validate(template *model.WorkflowTemplate) {
 		return
 	}
 
+	// S-181: a sigma_split node needs a positive integer cs_polish_steps.
+	for _, nodeID := range template.Roles[string(model.CSRoleSigmaSplit)] {
+		if _, err := PolishSteps(template.Workflow, nodeID); err != nil {
+			template.ValidationState = model.ValidationStateInvalid
+			template.Warnings = append(template.Warnings, err.Error())
+			l.logger.WithFields(logrus.Fields{
+				"workflow": template.Name,
+				"node_id":  nodeID,
+				"error":    err.Error(),
+			}).Warn("workflow has an invalid sigma_split node")
+			return
+		}
+	}
+
 	template.ValidationState = model.ValidationStateValid
 	l.logger.WithField("workflow", template.Name).Debug("workflow validated successfully")
+}
+
+// nodeRoles returns the cs_role values in a node's _meta: a non-empty string,
+// or the non-empty strings of a list. Anything else yields no roles.
+func nodeRoles(raw interface{}) []string {
+	switch v := raw.(type) {
+	case string:
+		if v == "" {
+			return nil
+		}
+		return []string{v}
+	case []interface{}:
+		roles := make([]string, 0, len(v))
+		for _, item := range v {
+			if role, ok := item.(string); ok && role != "" {
+				roles = append(roles, role)
+			}
+		}
+		return roles
+	default:
+		return nil
+	}
+}
+
+// nodeMeta returns a workflow node's _meta map, or nil.
+func nodeMeta(workflow map[string]interface{}, nodeID string) map[string]interface{} {
+	node, ok := workflow[nodeID].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	meta, _ := node["_meta"].(map[string]interface{})
+	return meta
+}
+
+// PolishSteps returns a sigma_split node's cs_polish_steps: how many trailing
+// steps form the polish phase. It must be a positive whole number.
+func PolishSteps(workflow map[string]interface{}, nodeID string) (int, error) {
+	raw, ok := nodeMeta(workflow, nodeID)[model.MetaKeyPolishSteps]
+	if !ok {
+		return 0, fmt.Errorf("sigma_split node %s has no %s", nodeID, model.MetaKeyPolishSteps)
+	}
+	n, ok := raw.(float64)
+	if !ok || n < 1 || n != float64(int(n)) {
+		return 0, fmt.Errorf("sigma_split node %s: %s must be a positive whole number, got %v", nodeID, model.MetaKeyPolishSteps, raw)
+	}
+	return int(n), nil
+}
+
+// PromptJSONPath returns the cs_prompt_json_path of a template's first
+// positive_prompt node, or "" when none is set (S-181).
+func PromptJSONPath(template model.WorkflowTemplate) string {
+	for _, nodeID := range template.Roles[string(model.CSRolePositivePrompt)] {
+		if path, ok := nodeMeta(template.Workflow, nodeID)[model.MetaKeyPromptJSONPath].(string); ok && path != "" {
+			return path
+		}
+	}
+	return ""
 }
 
 // EnsureWorkflowDir creates the workflow directory if it does not exist.

@@ -1038,6 +1038,90 @@ var _ = Describe("SampleJobService", func() {
 				Expect(strengths).To(HaveKey("1.0-1.0"))
 			})
 
+			// S-181: steps must leave a main phase before a template's polish steps.
+			It("rejects steps not greater than the template's polish steps", func() {
+				study := loraStudy
+				study.Steps = []int{20, 2}
+				store.studies[study.ID] = study
+				checker := newFakeWorkflowRoleChecker()
+				checker.workflows["lora-workflow.json"] = model.WorkflowTemplate{
+					Name: "lora-workflow.json",
+					Workflow: map[string]interface{}{
+						"10": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": "sigma_split", "cs_polish_steps": 2.0}},
+					},
+					Roles: map[string][]string{
+						string(model.CSRoleSaveImage):  {"1"},
+						string(model.CSRoleLoraLoader): {"2"},
+						string(model.CSRoleSigmaSplit): {"10"},
+					},
+				}
+				svc.SetWorkflowRoleChecker(checker)
+
+				_, err := svc.Create("lora-run", checkpoints, "lora-study-1", nil, false, false, "base.safetensors", model.TrainingRunKindLoRA)
+				Expect(err).To(MatchError(ContainSubstring("every steps value must be greater than 2 (got 2)")))
+			})
+
+			// S-181: a JSON caption prompt takes the study's prefix inside the field
+			// the workflow template names, so the JSON stays valid.
+			Describe("JSON prompts with a prompt prefix (S-181)", func() {
+				const caption = `{"high_level_description":"A wide photograph.","compositional_deconstruction":{"elements":[]}}`
+				withPrompt := func(prefix string) {
+					study := loraStudy
+					study.PromptPrefix = prefix
+					study.Prompts = []model.NamedPrompt{{Name: "wide", Text: caption}, {Name: "plain", Text: "a cat"}}
+					store.studies[study.ID] = study
+				}
+				checkerWith := func(meta map[string]interface{}) *fakeWorkflowRoleChecker {
+					checker := newFakeWorkflowRoleChecker()
+					checker.workflows["lora-workflow.json"] = model.WorkflowTemplate{
+						Name:     "lora-workflow.json",
+						Workflow: map[string]interface{}{"6": map[string]interface{}{"_meta": meta}},
+						Roles: map[string][]string{
+							string(model.CSRoleSaveImage):      {"1"},
+							string(model.CSRoleLoraLoader):     {"2"},
+							string(model.CSRolePositivePrompt): {"6"},
+						},
+					}
+					return checker
+				}
+				promptTexts := func(jobID string) map[string]string {
+					texts := map[string]string{}
+					for _, item := range store.items[jobID] {
+						texts[item.PromptName] = item.PromptText
+					}
+					return texts
+				}
+
+				It("inserts the prefix at the template's cs_prompt_json_path", func() {
+					withPrompt("psai4rt. ")
+					svc.SetWorkflowRoleChecker(checkerWith(map[string]interface{}{"cs_role": "positive_prompt", "cs_prompt_json_path": "high_level_description"}))
+
+					job, err := svc.Create("lora-run", checkpoints, "lora-study-1", nil, false, false, "base.safetensors", model.TrainingRunKindLoRA)
+					Expect(err).NotTo(HaveOccurred())
+					texts := promptTexts(job.ID)
+					Expect(texts["wide"]).To(Equal(`{"high_level_description":"psai4rt. A wide photograph.","compositional_deconstruction":{"elements":[]}}`))
+					Expect(texts["plain"]).To(Equal("psai4rt. a cat"))
+				})
+
+				It("rejects the job when the template names no JSON path", func() {
+					withPrompt("psai4rt. ")
+					svc.SetWorkflowRoleChecker(checkerWith(map[string]interface{}{"cs_role": "positive_prompt"}))
+
+					_, err := svc.Create("lora-run", checkpoints, "lora-study-1", nil, false, false, "base.safetensors", model.TrainingRunKindLoRA)
+					Expect(err).To(MatchError(model.ErrPromptJSONPathMissing))
+					Expect(err.Error()).To(ContainSubstring(`prompt "wide"`))
+				})
+
+				It("leaves JSON prompts untouched without a prefix", func() {
+					withPrompt("")
+					svc.SetWorkflowRoleChecker(checkerWith(map[string]interface{}{"cs_role": "positive_prompt"}))
+
+					job, err := svc.Create("lora-run", checkpoints, "lora-study-1", nil, false, false, "base.safetensors", model.TrainingRunKindLoRA)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(promptTexts(job.ID)["wide"]).To(Equal(caption))
+				})
+			})
+
 			It("does NOT expand strength pairs for non-LoRA runs", func() {
 				// Study has 2 strength pairs, but this is a checkpoint run
 				store.studies["study-1"] = model.Study{
