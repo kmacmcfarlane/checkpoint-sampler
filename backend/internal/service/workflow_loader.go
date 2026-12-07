@@ -202,6 +202,31 @@ func (l *WorkflowLoader) validate(template *model.WorkflowTemplate) {
 		}
 	}
 
+	// S-181: a polish_guider's template cfg is its cap, so it must be a number,
+	// and the node must not also take the item's cfg through the sampler role.
+	samplerNodes := map[string]bool{}
+	for _, nodeID := range template.Roles[string(model.CSRoleSampler)] {
+		samplerNodes[nodeID] = true
+	}
+	for _, nodeID := range template.Roles[string(model.CSRolePolishGuider)] {
+		problem := ""
+		if _, err := templateCFG(template.Workflow, nodeID); err != nil {
+			problem = err.Error()
+		} else if samplerNodes[nodeID] {
+			problem = fmt.Sprintf("polish_guider node %s must not also carry the sampler role", nodeID)
+		}
+		if problem != "" {
+			template.ValidationState = model.ValidationStateInvalid
+			template.Warnings = append(template.Warnings, problem)
+			l.logger.WithFields(logrus.Fields{
+				"workflow": template.Name,
+				"node_id":  nodeID,
+				"error":    problem,
+			}).Warn("workflow has an invalid polish_guider node")
+			return
+		}
+	}
+
 	template.ValidationState = model.ValidationStateValid
 	l.logger.WithField("workflow", template.Name).Debug("workflow validated successfully")
 }

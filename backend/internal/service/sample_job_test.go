@@ -529,6 +529,37 @@ var _ = Describe("SampleJobService", func() {
 			pathMatcher.paths["checkpoint2.safetensors"] = "models/checkpoint2.safetensors"
 		})
 
+		// S-181: checkpoint runs get the polish-steps check too, but a workflow
+		// that cannot be loaded at creation does not reject the job.
+		Describe("polish-steps check on checkpoint runs (S-181)", func() {
+			splitWorkflow := model.WorkflowTemplate{
+				Name: "workflow.json",
+				Workflow: map[string]interface{}{
+					"10": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": "sigma_split", "cs_polish_steps": 2.0}},
+				},
+				Roles: map[string][]string{
+					string(model.CSRoleSaveImage):  {"1"},
+					string(model.CSRoleSigmaSplit): {"10"},
+				},
+			}
+
+			It("rejects steps not greater than the template's polish steps", func() {
+				checker := newFakeWorkflowRoleChecker()
+				checker.workflows["workflow.json"] = splitWorkflow
+				svc.SetWorkflowRoleChecker(checker)
+
+				_, err := svc.Create("test-run", checkpoints, "study-1", nil, false, false, "", model.TrainingRunKindCheckpoint)
+				Expect(err).To(MatchError(ContainSubstring("every steps value must be greater than 2 (got 1)")))
+			})
+
+			It("creates the job when the workflow cannot be loaded at creation", func() {
+				svc.SetWorkflowRoleChecker(newFakeWorkflowRoleChecker()) // knows no workflows
+
+				_, err := svc.Create("test-run", checkpoints, "study-1", nil, false, false, "", model.TrainingRunKindCheckpoint)
+				Expect(err).NotTo(HaveOccurred())
+			})
+		})
+
 		It("creates a job and expands items correctly", func() {
 			job, err := svc.Create("test-run", checkpoints, "study-1", nil, false, false, "", model.TrainingRunKindCheckpoint)
 			Expect(err).NotTo(HaveOccurred())

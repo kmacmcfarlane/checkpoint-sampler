@@ -20,7 +20,6 @@ implementation choices made under them and are up for review.
 | Trigger in JSON prompts (*operator*: per model family) | Set on the template: `cs_prompt_json_path` on the `positive_prompt` node (Ideogram: `high_level_description`); prefix inserted there, key order kept, minified; a JSON prompt with a prefix and no path rejects the job | The template already encodes the model family; no new config concept |
 | Steps validation | A study whose steps value is ≤ a template's polish steps is rejected at job creation | Better than every item failing at run time |
 | LoRA file location (*operator*) | Future runs write checkpoints to the training LoRA folder (`models-training/…/Lora/ideogram4/<run>/`), the convention the Qwen runs already use; the in-flight run is linked there once | Both ComfyUI and the sampler scan that folder; keeps text-encoder caches (`*.safetensors`) out of both |
-| Commits on this branch (*operator*) | `--no-verify`, because the pre-commit audit is blocked by B-179 (Go 1.27.1 / npm advisories) | Workaround until the sandbox image is fixed |
 
 ## What was verified
 

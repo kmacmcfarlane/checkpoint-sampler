@@ -342,6 +342,26 @@ func (s *SampleJobService) Create(trainingRunName string, checkpoints []model.Ch
 			return model.SampleJob{}, err
 		}
 	}
+	// S-181: checkpoint runs get the same polish-steps check. The workflow was
+	// never loaded at creation for them, so a load failure skips the check
+	// (items fail at execution, as before) rather than rejecting the job.
+	if !isLoRA && s.workflowChecker != nil {
+		if wf, err := s.workflowChecker.Get(context.Background(), study.WorkflowTemplate); err == nil {
+			if err := checkPolishSteps(wf, study.Steps); err != nil {
+				s.logger.WithFields(logrus.Fields{
+					"training_run_name": trainingRunName,
+					"workflow_template": study.WorkflowTemplate,
+					"error":             err.Error(),
+				}).Warn("study steps too few for the workflow's polish phase")
+				return model.SampleJob{}, err
+			}
+		} else {
+			s.logger.WithFields(logrus.Fields{
+				"workflow_template": study.WorkflowTemplate,
+				"error":             err.Error(),
+			}).Debug("workflow not loadable at creation; polish-steps check skipped")
+		}
+	}
 
 	// Calculate total items: checkpoints × images per checkpoint
 	// LoRA runs include the strength pair dimension in the Cartesian product.

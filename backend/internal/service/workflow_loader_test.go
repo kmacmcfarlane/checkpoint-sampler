@@ -493,6 +493,32 @@ var _ = Describe("WorkflowLoader", func() {
 		)
 	})
 
+	// S-181: a polish_guider needs a numeric template cfg and must not also
+	// carry the sampler role.
+	DescribeTable("checks polish_guider nodes",
+		func(node map[string]interface{}, warning string) {
+			workflow := map[string]interface{}{
+				"1": map[string]interface{}{"_meta": map[string]interface{}{"cs_role": "save_image"}},
+				"2": node,
+			}
+			data, _ := json.Marshal(workflow)
+			Expect(os.WriteFile(filepath.Join(workflowDir, "polish.json"), data, 0644)).To(Succeed())
+
+			wf, err := loader.Get(ctx, "polish.json")
+			Expect(err).NotTo(HaveOccurred())
+			if warning == "" {
+				Expect(wf.ValidationState).To(Equal(model.ValidationStateValid))
+			} else {
+				Expect(wf.ValidationState).To(Equal(model.ValidationStateInvalid))
+				Expect(wf.Warnings).To(ContainElement(ContainSubstring(warning)))
+			}
+		},
+		Entry("numeric cfg", map[string]interface{}{"inputs": map[string]interface{}{"cfg": 3.0}, "_meta": map[string]interface{}{"cs_role": "polish_guider"}}, ""),
+		Entry("cfg missing", map[string]interface{}{"inputs": map[string]interface{}{}, "_meta": map[string]interface{}{"cs_role": "polish_guider"}}, "no numeric cfg"),
+		Entry("cfg is a link", map[string]interface{}{"inputs": map[string]interface{}{"cfg": []interface{}{"5", 0}}, "_meta": map[string]interface{}{"cs_role": "polish_guider"}}, "no numeric cfg"),
+		Entry("also a sampler", map[string]interface{}{"inputs": map[string]interface{}{"cfg": 3.0}, "_meta": map[string]interface{}{"cs_role": []interface{}{"sampler", "polish_guider"}}}, "must not also carry the sampler role"),
+	)
+
 	// S-181: one node may carry several roles.
 	Describe("cs_role lists", func() {
 		It("records every role in a list on the node", func() {

@@ -15,7 +15,9 @@ export function isJSONPrompt(text: string): boolean {
 
 /**
  * Prompt text for display: a JSON-object prompt is pretty-printed with
- * two-space indentation, keeping key order; plain text is returned unchanged.
+ * two-space indentation; plain text is returned unchanged. Display only: like
+ * any JSON.parse round trip it lists integer-like keys first and loses
+ * precision on integers beyond 2^53.
  */
 export function formatPromptForDisplay(text: string): string {
   if (!isJSONPrompt(text)) return text

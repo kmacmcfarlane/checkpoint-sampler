@@ -1307,6 +1307,72 @@ var _ = Describe("JobExecutor", func() {
 			Expect(inputs1["unet_name"]).To(Equal("models/checkpoints/checkpoint.safetensors"))
 		})
 
+		// S-181 regression: real exported templates have every input on their
+		// KSampler, latent and LoRA nodes, so they take the "only present inputs"
+		// branch; every value must still be substituted.
+		DescribeTable("fills in every value on the shipped KSampler templates",
+			func(dir, name string, hasLoRA bool) {
+				loader := NewWorkflowLoader(dir, logrus.New())
+				tpl, err := loader.Get(context.Background(), name)
+				Expect(err).NotTo(HaveOccurred())
+
+				item := model.SampleJobItem{
+					Seed: 987, Steps: 33, CFG: 4.5, SamplerName: "dpmpp_2m", Scheduler: "karras",
+					Width: 768, Height: 512, LoraModelPath: "loras/x.safetensors", StrengthModel: 0.6, StrengthClip: 0.4,
+				}
+				result, err := executor.substituteWorkflow(tpl, model.SampleJob{ID: "job-1"}, item)
+				Expect(err).NotTo(HaveOccurred())
+
+				inputsOf := func(id string) map[string]interface{} {
+					return result[id].(map[string]interface{})["inputs"].(map[string]interface{})
+				}
+				for _, id := range tpl.Roles[string(model.CSRoleSampler)] {
+					in := inputsOf(id)
+					Expect(in).To(HaveKeyWithValue("seed", int64(987)), id)
+					Expect(in).To(HaveKeyWithValue("steps", 33), id)
+					Expect(in).To(HaveKeyWithValue("cfg", 4.5), id)
+					Expect(in).To(HaveKeyWithValue("sampler_name", "dpmpp_2m"), id)
+					Expect(in).To(HaveKeyWithValue("scheduler", "karras"), id)
+					Expect(in).NotTo(HaveKey("noise_seed"), id)
+				}
+				for _, id := range tpl.Roles[string(model.CSRoleLatentImage)] {
+					in := inputsOf(id)
+					Expect(in).To(HaveKeyWithValue("width", 768), id)
+					Expect(in).To(HaveKeyWithValue("height", 512), id)
+					Expect(in).To(HaveKeyWithValue("batch_size", 1), id)
+				}
+				if hasLoRA {
+					in := inputsOf(tpl.Roles[string(model.CSRoleLoraLoader)][0])
+					Expect(in).To(HaveKeyWithValue("lora_name", "loras/x.safetensors"))
+					Expect(in).To(HaveKeyWithValue("strength_model", 0.6))
+					Expect(in).To(HaveKeyWithValue("strength_clip", 0.4))
+				}
+			},
+			Entry("qwen-image", "../../../workflows", "qwen-image.json", false),
+			Entry("qwen-image-lora", "../../../workflows", "qwen-image-lora.json", true),
+			Entry("auraflow fixture", "../../../test-fixtures/workflows", "test-workflow-auraflow.json", false),
+			Entry("lora fixture", "../../../test-fixtures/workflows", "test-workflow-lora.json", true),
+		)
+
+		It("sets noise_seed and adds no seed on a KSamplerAdvanced-shaped node", func() {
+			tpl := model.WorkflowTemplate{
+				Workflow: map[string]interface{}{
+					"2": map[string]interface{}{
+						"inputs": map[string]interface{}{"noise_seed": 0, "steps": 20, "cfg": 7.0, "sampler_name": "euler", "scheduler": "normal", "add_noise": "enable"},
+						"_meta":  map[string]interface{}{"cs_role": "sampler"},
+					},
+				},
+				Roles: map[string][]string{"sampler": {"2"}},
+			}
+			result, err := executor.substituteWorkflow(tpl, model.SampleJob{ID: "job-1"}, model.SampleJobItem{Seed: 5, Steps: 9, CFG: 2.0, SamplerName: "heun", Scheduler: "simple"})
+			Expect(err).NotTo(HaveOccurred())
+			in := result["2"].(map[string]interface{})["inputs"].(map[string]interface{})
+			Expect(in).To(HaveKeyWithValue("noise_seed", int64(5)))
+			Expect(in).NotTo(HaveKey("seed"))
+			Expect(in).To(HaveKeyWithValue("steps", 9))
+			Expect(in).To(HaveKeyWithValue("add_noise", "enable"))
+		})
+
 		// S-181: an Ideogram 4 custom-sampler graph spreads the sampler values over
 		// several nodes, splits the schedule for a polish phase, and loads the LoRA
 		// model-only. Roles fill in only the inputs each node has.

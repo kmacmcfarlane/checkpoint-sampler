@@ -28,7 +28,9 @@ func IsJSONPrompt(promptText string) bool {
 // named by jsonPath (dot-separated keys, e.g. "high_level_description"), with
 // the same separator logic; the object's key order is kept and the result is
 // minified, so key-order-sensitive caption verifiers still pass. A field that
-// already starts with the prefix is left alone. An empty prefix returns the
+// already starts with the joined prefix (the prefix plus its separator, e.g.
+// "psai4rt. ") is left alone, so "psai4rt2 …" still gets the prefix. Duplicate
+// keys collapse to one, holding the last value, as JSON parsers read them. An empty prefix returns the
 // prompt unchanged. A JSON prompt with a non-empty prefix and no jsonPath
 // returns ErrPromptJSONPathMissing rather than corrupting the JSON.
 func JoinPromptPrefixAtPath(prefix, promptText, jsonPath string) (string, error) {
@@ -69,7 +71,7 @@ func JoinPromptPrefixAtPath(prefix, promptText, jsonPath string) (string, error)
 		if !isString {
 			return "", fmt.Errorf("JSON prompt field %q is not a string (cs_prompt_json_path %q)", jsonPath, jsonPath)
 		}
-		if !strings.HasPrefix(text, strings.TrimSpace(prefix)) {
+		if !strings.HasPrefix(text, JoinPromptPrefix(prefix, "")) {
 			obj.set(key, JoinPromptPrefix(prefix, text))
 		}
 	}

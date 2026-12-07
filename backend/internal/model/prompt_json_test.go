@@ -61,6 +61,17 @@ var _ = Describe("JoinPromptPrefixAtPath", func() {
 		Expect(out).To(Equal(already))
 	})
 
+	DescribeTable("adds the prefix when the field only starts with the same characters",
+		func(prefix, field, expected string) {
+			out, err := model.JoinPromptPrefixAtPath(prefix, `{"d":"`+field+`"}`, "d")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(Equal(`{"d":"` + expected + `"}`))
+		},
+		Entry("a longer word", "psai4rt", "psai4rt2 style", "psai4rt. psai4rt2 style"),
+		Entry("a phrase prefix of a longer phrase", "a photo", "a photograph of a cat", "a photo. a photograph of a cat"),
+		Entry("prefix with its own separator already present", "psai4rt, ", "psai4rt, a cat", "psai4rt, a cat"),
+	)
+
 	It("minifies a pretty-printed prompt and keeps non-ASCII and HTML characters unescaped", func() {
 		pretty := "{\n  \"high_level_description\": \"Café <night> & stars\",\n  \"n\": 1.50\n}"
 		out, err := model.JoinPromptPrefixAtPath("psai4rt. ", pretty, "high_level_description")
