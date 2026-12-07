@@ -1326,6 +1326,8 @@ var _ = Describe("JobExecutor", func() {
 				inputsOf := func(id string) map[string]interface{} {
 					return result[id].(map[string]interface{})["inputs"].(map[string]interface{})
 				}
+				Expect(tpl.Roles[string(model.CSRoleSampler)]).NotTo(BeEmpty())
+				Expect(tpl.Roles[string(model.CSRoleLatentImage)]).NotTo(BeEmpty())
 				for _, id := range tpl.Roles[string(model.CSRoleSampler)] {
 					in := inputsOf(id)
 					Expect(in).To(HaveKeyWithValue("seed", int64(987)), id)
