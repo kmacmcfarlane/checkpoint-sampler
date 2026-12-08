@@ -5,6 +5,9 @@ Older entries are condensed to titles only — see git history for full details.
 
 ## Unreleased
 
+### Backend images on Go 1.27
+- `backend/Dockerfile` and `backend/Dockerfile.dev` build on `golang:1.27-alpine` (was 1.25): the dev image's `go install github.com/air-verse/air@latest` needs Go >= 1.26, so `make up-dev` no longer built. `go.mod` stays at 1.25.12
+
 ### B-182: sample images 404 behind the production frontend
 - `frontend/nginx.conf`: `/api/` is now `location ^~ /api/`, so API image and thumbnail URLs ending in `.png`/`.jpg` reach the backend instead of matching the static-asset regex and returning nginx's 404 (production `make up` only; the dev server was unaffected)
 
