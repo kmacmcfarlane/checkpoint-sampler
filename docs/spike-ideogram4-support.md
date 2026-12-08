@@ -37,6 +37,16 @@ With the training session, portrait-phrase (1,033 characters), seeds 1–3, defa
 - **CFG 7 holds the face on every seed and run**; musubi's CFG-7 style is noticeably stronger than ComfyUI's at the same strength. Ruled out: the LoRA reaching the unconditional DiT (it does not: separate loader, bypass injections live on the conditional model only) and the LoRA scale (alpha 32 = dim 32). Open lead: the text-conditioning path (B-180).
 - **The "blocked" card** came out only on the base model, seed 3, at both CFGs; no LoRA image drew it.
 
+## Matching the reference sampler (2026-12-08, overnight)
+
+A layer-by-layer comparison with musubi-tuner and the official ideogram-oss code found three places where ComfyUI 0.45 (c844cb672) does not sample Ideogram 4 the way the reference does. Together they explain the "blocked" cards and the weaker, darker look:
+
+1. **Text encoder** (ComfyUI code): with the full Qwen3-VL-8B file, the 13th of the 13 stacked layers is taken after the final norm (cos 0.735 vs the reference); the reference takes it raw.
+2. **First sigma** (template): the reference starts at sigma 1.004, `Ideogram4Scheduler` at ~0.9999. Cards on 9/12 test images at ComfyUI's start, 1/12 at 1.004. The unconditional pass also runs image-only in the reference, not on zeroed text tokens. Both are now in the templates.
+3. **VAE decode** (ComfyUI code): ComfyUI de-normalises with the Flux2 VAE's batch-norm statistics instead of Ideogram's fixed latent constants, giving images about 14 levels darker per channel.
+
+1 and 3 are fixed by a local patch to ComfyUI on lucy (`~/ai/models-training/stable-diffusion/ideogram4/xcheck/comfyui-ideogram4-reference-fixes.patch`); 2 by the templates. Full evidence and the decisions made: `.claude-sandbox/investigations/s-181-ideogram4/overnight-2026-12-08.md` (main checkout). An upstream report is drafted, not posted.
+
 ## Open issue: short captions render a "blocked" placeholder in ComfyUI
 
 With the run's own evaluation captions (about 560 characters, `elements: []`), ComfyUI's Ideogram 4 renders a literal **"Image blocked by safety filter"** placeholder image, with or without the LoRA (strength 0 too), with or without the trigger or the style block, and with either key order. The same caption with a longer background (~1,000 characters, `elements` still empty) renders a normal image, as does ComfyUI's own (long) example caption. musubi-tuner renders the short captions normally. musubi-tuner draws the same card too, but rarely (1 of 56 base-grid images, for a short caption); there is no filter in either code path, so it is learned behaviour of the model (the operator's workflow notes say the same) that becomes likelier as captions get shorter or thinner, and ComfyUI draws it far more often than musubi for the same caption. The evaluation captions are 167–195 Qwen tokens; the training captions 221–395 (median 325). ComfyUI's text template matches musubi's (`<|im_start|>user …<|im_end|>\n<|im_start|>assistant\n`), so the divergence is elsewhere in ComfyUI's Ideogram 4 text-conditioning path. Not root-caused in this spike; filed as a follow-up.
