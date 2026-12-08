@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Generate the Ideogram 4 LoRA workflow templates (S-181).
+"""Generate the Ideogram 4 LoRA workflow templates (S-181, S-186).
 
-One API-format template per Ideogram 4 sampling preset. Each runs the
+Two API-format templates per Ideogram 4 sampling preset. Both run the
 conditional DiT with a bypass-mode LoRA against the separate unconditional DiT
-(DualModelGuider), on the Ideogram4Scheduler's logit-normal schedule, split at
-an exact step into a main phase and a polish phase, as musubi-tuner's presets
-do (e.g. V4_DEFAULT_20: 18 steps at the main CFG, then 2 at CFG 3).
+(DualModelGuider), on the Ideogram4Scheduler's logit-normal schedule.
+
+- ideogram4-lora-<preset>.json (the default, S-186): ComfyUI's own Ideogram 4
+  template, as the operator's workflows use it: one sampling pass, with
+  CFGOverride dropping the CFG to 3 from 70% of the schedule (in sigma space).
+- ideogram4-lora-<preset>-musubi.json (S-181): musubi-tuner's presets, split at
+  an exact step into a main and a polish phase (e.g. V4_DEFAULT_20: 18 steps at
+  the main CFG, then 2 at CFG 3), for comparisons with musubi's own grids.
 
 Run from the repository root:  python3 scripts/workflows/gen_ideogram4_templates.py
 """
@@ -22,6 +27,10 @@ PRESETS = {
 }
 POLISH_CFG = 3.0  # polish-phase CFG cap (min(main cfg, 3))
 MAIN_CFG = 7.0
+# CFGOverride's window, as in ComfyUI's Ideogram 4 template: cfg 3 from 70%
+# of the schedule (sigma-space percent) to the end.
+OVERRIDE_START = 0.7
+OVERRIDE_END = 1.0
 
 COND_DIT = "checkpoints/ideogram-4/ideogram4_fp8_scaled.safetensors"
 UNCOND_DIT = "checkpoints/ideogram-4/ideogram4_unconditional_fp8_scaled.safetensors"
@@ -96,12 +105,36 @@ def template(steps, polish, mu, std):
     }
 
 
+def comfy_template(steps, mu, std):
+    """The default: ComfyUI's Ideogram 4 graph (one pass, CFGOverride)."""
+    t = template(steps, 1, mu, std)
+    for nid in ("10", "14", "16", "17"):  # no step split, no second pass
+        del t[nid]
+    t["13"] = node("CFGOverride",
+                   {"model": ["3", 0], "cfg": POLISH_CFG,
+                    "start_percent": OVERRIDE_START, "end_percent": OVERRIDE_END},
+                   "CFG override (late steps; cfg = min(main cfg, this value))", "polish_guider")
+    t["14"] = node("DualModelGuider",
+                   {"cfg": MAIN_CFG, "model": ["13", 0], "positive": ["6", 0],
+                    "model_negative": ["2", 0], "negative": ["7", 0]},
+                   "Guider", "sampler")
+    t["15"] = node("SamplerCustomAdvanced",
+                   {"noise": ["11", 0], "guider": ["14", 0], "sampler": ["12", 0],
+                    "sigmas": ["9", 0], "latent_image": ["8", 0]},
+                   "Sample")
+    t["18"]["inputs"]["samples"] = ["15", 0]
+    return dict(sorted(t.items(), key=lambda kv: int(kv[0])))
+
+
 def main():
     out = pathlib.Path(__file__).resolve().parents[2] / "workflows"
     for name, (steps, polish, mu, std) in PRESETS.items():
-        path = out / f"ideogram4-lora-{name}.json"
-        path.write_text(json.dumps(template(steps, polish, mu, std), indent=2, ensure_ascii=False) + "\n")
-        print(f"wrote {path}")
+        for path, tpl in (
+            (out / f"ideogram4-lora-{name}.json", comfy_template(steps, mu, std)),
+            (out / f"ideogram4-lora-{name}-musubi.json", template(steps, polish, mu, std)),
+        ):
+            path.write_text(json.dumps(tpl, indent=2, ensure_ascii=False) + "\n")
+            print(f"wrote {path}")
 
 
 if __name__ == "__main__":

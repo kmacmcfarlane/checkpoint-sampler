@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -1459,6 +1460,30 @@ var _ = Describe("JobExecutor", func() {
 				Entry("main cfg above the cap", 7.0, 3.0, 3.0),
 				Entry("cfg 1 overfit check stays 1", 1.0, 3.0, 1.0),
 				Entry("main cfg between", 2.5, 3.0, 2.5),
+			)
+
+			// S-186: the shipped default template lowers the CFG late with a
+			// CFGOverride (the polish_guider) in one pass; it gets min(cfg, 3) and
+			// keeps its window, and nothing needs a step split.
+			DescribeTable("fills in the shipped CFGOverride template",
+				func(itemCFG, expectedOverride float64) {
+					loader := NewWorkflowLoader(filepath.Join("..", "..", "..", "workflows"), logrus.New())
+					tpl, err := loader.Get(context.Background(), "ideogram4-lora-default-20.json")
+					Expect(err).NotTo(HaveOccurred())
+					it := item
+					it.CFG = itemCFG
+					result, err := executor.substituteWorkflow(tpl, model.SampleJob{ID: "job-1"}, it)
+					Expect(err).ToNot(HaveOccurred())
+					override := inputsOf(result, "13")
+					Expect(override).To(HaveKeyWithValue("cfg", expectedOverride))
+					Expect(override).To(HaveKeyWithValue("start_percent", 0.7))
+					Expect(override).To(HaveKeyWithValue("end_percent", 1.0))
+					Expect(inputsOf(result, "14")).To(HaveKeyWithValue("cfg", itemCFG))
+					Expect(inputsOf(result, "9")).To(HaveKeyWithValue("steps", 48))
+					Expect(inputsOf(result, "11")).To(Equal(map[string]interface{}{"noise_seed": int64(42)}))
+				},
+				Entry("cfg 7 drops to 3 late", 7.0, 3.0),
+				Entry("cfg 1 overfit check stays 1", 1.0, 1.0),
 			)
 
 			It("does not change the template", func() {

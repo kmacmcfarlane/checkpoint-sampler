@@ -86,21 +86,26 @@ Some models sample in two phases: a main phase at the study's CFG, then a few "p
 - the polish-phase guider with `"cs_role": "polish_guider"` and a numeric `cfg` in the template (a missing or linked `cfg`, or the node also carrying `sampler`, makes the template invalid). Its `cfg` is set to min(the item's CFG, the `cfg` written in the template), so the template's value is the polish cap and a CFG of 1 (a conditional-only check) stays 1 in both phases.
 - the main-phase guider with `"cs_role": "sampler"` (it gets the item's CFG).
 
+`polish_guider` also fits a one-pass graph that lowers the CFG late instead of splitting the schedule: tag a `CFGOverride` node (between the model and the guider) with it, and it gets min(item CFG, its template `cfg`) while its `start_percent`/`end_percent` window stays as written. No `sigma_split` is needed then, and any steps value works.
+
 ### JSON caption prompts and the prompt prefix
 
 Some models (Ideogram 4) take a structured JSON caption as the prompt. A study prompt that is a JSON object is passed through unchanged. When the study also has a prompt prefix (a trigger word), the prefix cannot go in front of the JSON, so the template's `positive_prompt` node names the string field to put it in with `"cs_prompt_json_path"` in `_meta` (dot-separated keys, e.g. `"high_level_description"`). The prefix goes at the start of that field with the usual separator logic, the caption's key order is kept and the result is minified; a field that already starts with the prefix is left alone. A JSON prompt with a prefix and no `cs_prompt_json_path` on the template rejects the job rather than breaking the JSON. Plain-text prompts get the prefix in front, as before. The grid's prompt tooltip and the lightbox show JSON prompts pretty-printed.
 
 ## Ideogram 4 LoRA templates
 
-`workflows/ideogram4-lora-default-20.json`, `-quality-48.json` and `-turbo-12.json` sample Ideogram 4 LoRA checkpoints, one template per Ideogram sampling preset:
+Two template families sample Ideogram 4 LoRA checkpoints, each with one template per Ideogram sampling preset:
 
-| Template | Steps (main + polish) | Scheduler mu / std |
-|---|---|---|
-| `default-20` | 18 + 2 | 0.0 / 1.75 |
-| `quality-48` | 45 + 3 | 0.0 / 1.5 |
-| `turbo-12` | 11 + 1 | 0.5 / 1.75 |
+- **`ideogram4-lora-<preset>.json` (the default)**: ComfyUI's own Ideogram 4 graph, as used for reviews in ComfyUI: one sampling pass at the study's CFG, with a `CFGOverride` (the `polish_guider`) dropping the CFG to min(CFG, 3) from 70% of the schedule (measured in sigma, not steps) to the end.
+- **`ideogram4-lora-<preset>-musubi.json`**: musubi-tuner's presets, for comparing with musubi's own sample grids: the schedule split at an exact step (`sigma_split`), the main phase at the study's CFG and the polish phase at min(CFG, 3).
 
-The study's steps axis is the total steps and its CFG axis the main-phase guidance (the preset value is 7); the polish phase runs at min(CFG, 3), so CFG 1 gives the conditional-only overfit check. Each template loads the conditional DiT (`unet_loader`, replaced by the job's base model; pick the conditional `ideogram4_fp8_scaled.safetensors`), applies the LoRA to it in **bypass mode** (`LoraLoaderBypassModelOnly`: the LoRA runs at inference time instead of being merged into the FP8 weights, as musubi-tuner applies it, so early checkpoints and low strengths are not lost to FP8 re-quantisation), and uses the fixed unconditional DiT as the negative model of a `DualModelGuider`. The text encoder is Qwen3-VL 8B (`clip_loader`, type `ideogram4`) and the VAE is Flux2. Prompts are Ideogram JSON captions; a trigger prefix goes into `high_level_description`. Negative prompts do not apply. Width and height must be multiples of 16. The study's scheduler and LoRA clip strength have no effect (no node takes them): use a single scheduler and a single clip strength, or the sweep produces identical images under different filenames.
+| Preset | Steps | Musubi split (main + polish) | Scheduler mu / std |
+|---|---|---|---|
+| `default-20` | 20 | 18 + 2 | 0.0 / 1.75 |
+| `quality-48` | 48 | 45 + 3 | 0.0 / 1.5 |
+| `turbo-12` | 12 | 11 + 1 | 0.5 / 1.75 |
+
+The study's steps axis is the total steps and its CFG axis the main guidance (the preset value is 7); the late or polish CFG is min(CFG, 3), so CFG 1 gives the conditional-only overfit check in both families. Each template loads the conditional DiT (`unet_loader`, replaced by the job's base model; pick the conditional `ideogram4_fp8_scaled.safetensors`), applies the LoRA to it in **bypass mode** (`LoraLoaderBypassModelOnly`: the LoRA runs at inference time instead of being merged into the FP8 weights, as musubi-tuner applies it, so early checkpoints and low strengths are not lost to FP8 re-quantisation), and uses the fixed unconditional DiT as the negative model of a `DualModelGuider`. The text encoder is Qwen3-VL 8B (`clip_loader`, type `ideogram4`) and the VAE is Flux2. Prompts are Ideogram JSON captions; a trigger prefix goes into `high_level_description`. Negative prompts do not apply. Width and height must be multiples of 16. The study's scheduler and LoRA clip strength have no effect (no node takes them): use a single scheduler and a single clip strength, or the sweep produces identical images under different filenames.
 
 **Keep captions at training-like length (about 300 Qwen tokens or more).** Ideogram 4 can draw a literal "Image blocked by safety filter" card for short or thin captions; in ComfyUI this happens for most captions under ~200 tokens (see `docs/spike-ideogram4-support.md`).
 

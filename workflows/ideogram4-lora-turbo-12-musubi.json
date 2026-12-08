@@ -1,0 +1,296 @@
+{
+  "1": {
+    "inputs": {
+      "unet_name": "checkpoints/ideogram-4/ideogram4_fp8_scaled.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Ideogram 4 (conditional DiT)",
+      "cs_role": "unet_loader"
+    }
+  },
+  "2": {
+    "inputs": {
+      "unet_name": "checkpoints/ideogram-4/ideogram4_unconditional_fp8_scaled.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Ideogram 4 (unconditional DiT)"
+    }
+  },
+  "3": {
+    "inputs": {
+      "lora_name": "ideogram4/my-lora.safetensors",
+      "strength_model": 1.0,
+      "model": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderBypassModelOnly",
+    "_meta": {
+      "title": "Load LoRA (bypass, conditional DiT only)",
+      "cs_role": "lora_loader"
+    }
+  },
+  "4": {
+    "inputs": {
+      "clip_name": "qwen/qwen3vl_8b_fp8_scaled.safetensors",
+      "type": "ideogram4",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load Qwen3-VL text encoder",
+      "cs_role": "clip_loader"
+    }
+  },
+  "5": {
+    "inputs": {
+      "vae_name": "flux/flux2-vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load Flux2 VAE",
+      "cs_role": "vae_loader"
+    }
+  },
+  "6": {
+    "inputs": {
+      "text": "{\"high_level_description\":\"A placeholder image.\",\"style_description\":{\"aesthetics\":\"neutral\"},\"compositional_deconstruction\":{\"background\":\"plain grey backdrop\",\"elements\":[]}}",
+      "clip": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Positive prompt (JSON caption)",
+      "cs_role": "positive_prompt",
+      "cs_prompt_json_path": "high_level_description"
+    }
+  },
+  "7": {
+    "inputs": {
+      "conditioning": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "ConditioningZeroOut",
+    "_meta": {
+      "title": "Unconditional (zeroed)"
+    }
+  },
+  "8": {
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    },
+    "class_type": "EmptyFlux2LatentImage",
+    "_meta": {
+      "title": "Empty latent",
+      "cs_role": "latent_image"
+    }
+  },
+  "9": {
+    "inputs": {
+      "steps": 12,
+      "width": 1024,
+      "height": 1024,
+      "mu": 0.5,
+      "std": 1.75
+    },
+    "class_type": "Ideogram4Scheduler",
+    "_meta": {
+      "title": "Ideogram 4 scheduler",
+      "cs_role": [
+        "sampler",
+        "latent_image"
+      ]
+    }
+  },
+  "10": {
+    "inputs": {
+      "sigmas": [
+        "9",
+        0
+      ],
+      "step": 11
+    },
+    "class_type": "SplitSigmas",
+    "_meta": {
+      "title": "Split main / polish",
+      "cs_role": "sigma_split",
+      "cs_polish_steps": 1
+    }
+  },
+  "11": {
+    "inputs": {
+      "noise_seed": 0
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "Noise",
+      "cs_role": "sampler"
+    }
+  },
+  "12": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "Sampler",
+      "cs_role": "sampler"
+    }
+  },
+  "13": {
+    "inputs": {
+      "cfg": 7.0,
+      "model": [
+        "3",
+        0
+      ],
+      "positive": [
+        "6",
+        0
+      ],
+      "model_negative": [
+        "2",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ]
+    },
+    "class_type": "DualModelGuider",
+    "_meta": {
+      "title": "Guider (main phase)",
+      "cs_role": "sampler"
+    }
+  },
+  "14": {
+    "inputs": {
+      "cfg": 3.0,
+      "model": [
+        "3",
+        0
+      ],
+      "positive": [
+        "6",
+        0
+      ],
+      "model_negative": [
+        "2",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ]
+    },
+    "class_type": "DualModelGuider",
+    "_meta": {
+      "title": "Guider (polish phase; cfg = min(main cfg, this value))",
+      "cs_role": "polish_guider"
+    }
+  },
+  "15": {
+    "inputs": {
+      "noise": [
+        "11",
+        0
+      ],
+      "guider": [
+        "13",
+        0
+      ],
+      "sampler": [
+        "12",
+        0
+      ],
+      "sigmas": [
+        "10",
+        0
+      ],
+      "latent_image": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "Sample (main phase)"
+    }
+  },
+  "16": {
+    "inputs": {},
+    "class_type": "DisableNoise",
+    "_meta": {
+      "title": "No added noise (polish continues the main phase)"
+    }
+  },
+  "17": {
+    "inputs": {
+      "noise": [
+        "16",
+        0
+      ],
+      "guider": [
+        "14",
+        0
+      ],
+      "sampler": [
+        "12",
+        0
+      ],
+      "sigmas": [
+        "10",
+        1
+      ],
+      "latent_image": [
+        "15",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "Sample (polish phase)"
+    }
+  },
+  "18": {
+    "inputs": {
+      "samples": [
+        "17",
+        0
+      ],
+      "vae": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "19": {
+    "inputs": {
+      "filename_prefix": "ComfyUI",
+      "images": [
+        "18",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image",
+      "cs_role": "save_image"
+    }
+  }
+}

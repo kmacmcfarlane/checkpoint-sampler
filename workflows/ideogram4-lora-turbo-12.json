@@ -113,21 +113,6 @@
       ]
     }
   },
-  "10": {
-    "inputs": {
-      "sigmas": [
-        "9",
-        0
-      ],
-      "step": 11
-    },
-    "class_type": "SplitSigmas",
-    "_meta": {
-      "title": "Split main / polish",
-      "cs_role": "sigma_split",
-      "cs_polish_steps": 1
-    }
-  },
   "11": {
     "inputs": {
       "noise_seed": 0
@@ -150,35 +135,25 @@
   },
   "13": {
     "inputs": {
-      "cfg": 7.0,
       "model": [
         "3",
         0
       ],
-      "positive": [
-        "6",
-        0
-      ],
-      "model_negative": [
-        "2",
-        0
-      ],
-      "negative": [
-        "7",
-        0
-      ]
+      "cfg": 3.0,
+      "start_percent": 0.7,
+      "end_percent": 1.0
     },
-    "class_type": "DualModelGuider",
+    "class_type": "CFGOverride",
     "_meta": {
-      "title": "Guider (main phase)",
-      "cs_role": "sampler"
+      "title": "CFG override (late steps; cfg = min(main cfg, this value))",
+      "cs_role": "polish_guider"
     }
   },
   "14": {
     "inputs": {
-      "cfg": 3.0,
+      "cfg": 7.0,
       "model": [
-        "3",
+        "13",
         0
       ],
       "positive": [
@@ -196,49 +171,14 @@
     },
     "class_type": "DualModelGuider",
     "_meta": {
-      "title": "Guider (polish phase; cfg = min(main cfg, this value))",
-      "cs_role": "polish_guider"
+      "title": "Guider",
+      "cs_role": "sampler"
     }
   },
   "15": {
     "inputs": {
       "noise": [
         "11",
-        0
-      ],
-      "guider": [
-        "13",
-        0
-      ],
-      "sampler": [
-        "12",
-        0
-      ],
-      "sigmas": [
-        "10",
-        0
-      ],
-      "latent_image": [
-        "8",
-        0
-      ]
-    },
-    "class_type": "SamplerCustomAdvanced",
-    "_meta": {
-      "title": "Sample (main phase)"
-    }
-  },
-  "16": {
-    "inputs": {},
-    "class_type": "DisableNoise",
-    "_meta": {
-      "title": "No added noise (polish continues the main phase)"
-    }
-  },
-  "17": {
-    "inputs": {
-      "noise": [
-        "16",
         0
       ],
       "guider": [
@@ -250,23 +190,23 @@
         0
       ],
       "sigmas": [
-        "10",
-        1
+        "9",
+        0
       ],
       "latent_image": [
-        "15",
+        "8",
         0
       ]
     },
     "class_type": "SamplerCustomAdvanced",
     "_meta": {
-      "title": "Sample (polish phase)"
+      "title": "Sample"
     }
   },
   "18": {
     "inputs": {
       "samples": [
-        "17",
+        "15",
         0
       ],
       "vae": [

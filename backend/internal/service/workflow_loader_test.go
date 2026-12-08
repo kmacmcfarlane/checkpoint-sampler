@@ -565,7 +565,7 @@ var _ = Describe("WorkflowLoader", func() {
 			}
 		})
 
-		DescribeTable("Ideogram 4 templates split at the preset's polish steps and read the caption path",
+		DescribeTable("Ideogram 4 musubi templates split at the preset's polish steps and read the caption path",
 			func(name string, steps, polish int) {
 				shipped := service.NewWorkflowLoader(filepath.Join("..", "..", "..", "workflows"), logger)
 				tpl, err := shipped.Get(ctx, name)
@@ -581,9 +581,36 @@ var _ = Describe("WorkflowLoader", func() {
 				sched := tpl.Workflow["9"].(map[string]interface{})["inputs"].(map[string]interface{})
 				Expect(sched["steps"]).To(BeEquivalentTo(steps))
 			},
-			Entry("default-20", "ideogram4-lora-default-20.json", 20, 2),
-			Entry("quality-48", "ideogram4-lora-quality-48.json", 48, 3),
-			Entry("turbo-12", "ideogram4-lora-turbo-12.json", 12, 1),
+			Entry("default-20", "ideogram4-lora-default-20-musubi.json", 20, 2),
+			Entry("quality-48", "ideogram4-lora-quality-48-musubi.json", 48, 3),
+			Entry("turbo-12", "ideogram4-lora-turbo-12-musubi.json", 12, 1),
+		)
+
+		// S-186: the default Ideogram templates follow ComfyUI's own graph: one
+		// sampling pass, with a CFGOverride (the polish_guider) lowering the CFG
+		// to 3 from 70% of the schedule, and no step split.
+		DescribeTable("Ideogram 4 default templates override the CFG late in one pass",
+			func(name string, steps int) {
+				shipped := service.NewWorkflowLoader(filepath.Join("..", "..", "..", "workflows"), logger)
+				tpl, err := shipped.Get(ctx, name)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(tpl.Roles[string(model.CSRoleSigmaSplit)]).To(BeEmpty())
+				guiders := tpl.Roles[string(model.CSRolePolishGuider)]
+				Expect(guiders).To(HaveLen(1))
+				override := tpl.Workflow[guiders[0]].(map[string]interface{})
+				Expect(override["class_type"]).To(Equal("CFGOverride"))
+				inputs := override["inputs"].(map[string]interface{})
+				Expect(inputs["cfg"]).To(BeEquivalentTo(3))
+				Expect(inputs["start_percent"]).To(BeEquivalentTo(0.7))
+				Expect(inputs["end_percent"]).To(BeEquivalentTo(1))
+				Expect(tpl.Roles[string(model.CSRoleLoraLoader)]).To(HaveLen(1))
+				Expect(service.PromptJSONPath(tpl)).To(Equal("high_level_description"))
+				sched := tpl.Workflow["9"].(map[string]interface{})["inputs"].(map[string]interface{})
+				Expect(sched["steps"]).To(BeEquivalentTo(steps))
+			},
+			Entry("default-20", "ideogram4-lora-default-20.json", 20),
+			Entry("quality-48", "ideogram4-lora-quality-48.json", 48),
+			Entry("turbo-12", "ideogram4-lora-turbo-12.json", 12),
 		)
 	})
 
