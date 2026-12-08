@@ -74,14 +74,15 @@
   },
   "7": {
     "inputs": {
-      "conditioning": [
-        "6",
+      "sigmas": [
+        "9",
         0
-      ]
+      ],
+      "sigma": 1.004
     },
-    "class_type": "ConditioningZeroOut",
+    "class_type": "SetFirstSigma",
     "_meta": {
-      "title": "Unconditional (zeroed)"
+      "title": "First sigma (reference initial_sigma)"
     }
   },
   "8": {
@@ -163,10 +164,6 @@
       "model_negative": [
         "2",
         0
-      ],
-      "negative": [
-        "7",
-        0
       ]
     },
     "class_type": "DualModelGuider",
@@ -190,7 +187,7 @@
         0
       ],
       "sigmas": [
-        "9",
+        "7",
         0
       ],
       "latent_image": [

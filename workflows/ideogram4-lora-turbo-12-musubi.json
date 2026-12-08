@@ -72,18 +72,6 @@
       "cs_prompt_json_path": "high_level_description"
     }
   },
-  "7": {
-    "inputs": {
-      "conditioning": [
-        "6",
-        0
-      ]
-    },
-    "class_type": "ConditioningZeroOut",
-    "_meta": {
-      "title": "Unconditional (zeroed)"
-    }
-  },
   "8": {
     "inputs": {
       "width": 1024,
@@ -113,10 +101,23 @@
       ]
     }
   },
-  "10": {
+  "7": {
     "inputs": {
       "sigmas": [
         "9",
+        0
+      ],
+      "sigma": 1.004
+    },
+    "class_type": "SetFirstSigma",
+    "_meta": {
+      "title": "First sigma (reference initial_sigma)"
+    }
+  },
+  "10": {
+    "inputs": {
+      "sigmas": [
+        "7",
         0
       ],
       "step": 11
@@ -162,10 +163,6 @@
       "model_negative": [
         "2",
         0
-      ],
-      "negative": [
-        "7",
-        0
       ]
     },
     "class_type": "DualModelGuider",
@@ -187,10 +184,6 @@
       ],
       "model_negative": [
         "2",
-        0
-      ],
-      "negative": [
-        "7",
         0
       ]
     },

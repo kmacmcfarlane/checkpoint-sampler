@@ -580,6 +580,18 @@ var _ = Describe("WorkflowLoader", func() {
 				Expect(service.PromptJSONPath(tpl)).To(Equal("high_level_description"))
 				sched := tpl.Workflow["9"].(map[string]interface{})["inputs"].(map[string]interface{})
 				Expect(sched["steps"]).To(BeEquivalentTo(steps))
+				// B-180: the reference sampler starts at sigma 1.004 and runs the
+				// unconditional DiT image-only (no negative conditioning).
+				first := tpl.Workflow["7"].(map[string]interface{})
+				Expect(first["class_type"]).To(Equal("SetFirstSigma"))
+				Expect(first["inputs"].(map[string]interface{})["sigma"]).To(BeEquivalentTo(1.004))
+				for _, n := range tpl.Workflow {
+					node := n.(map[string]interface{})
+					if node["class_type"] == "DualModelGuider" {
+						Expect(node["inputs"].(map[string]interface{})).NotTo(HaveKey("negative"))
+					}
+					Expect(node["class_type"]).NotTo(Equal("ConditioningZeroOut"))
+				}
 			},
 			Entry("default-20", "ideogram4-lora-default-20-musubi.json", 20, 2),
 			Entry("quality-48", "ideogram4-lora-quality-48-musubi.json", 48, 3),
@@ -607,6 +619,18 @@ var _ = Describe("WorkflowLoader", func() {
 				Expect(service.PromptJSONPath(tpl)).To(Equal("high_level_description"))
 				sched := tpl.Workflow["9"].(map[string]interface{})["inputs"].(map[string]interface{})
 				Expect(sched["steps"]).To(BeEquivalentTo(steps))
+				// B-180: the reference sampler starts at sigma 1.004 and runs the
+				// unconditional DiT image-only (no negative conditioning).
+				first := tpl.Workflow["7"].(map[string]interface{})
+				Expect(first["class_type"]).To(Equal("SetFirstSigma"))
+				Expect(first["inputs"].(map[string]interface{})["sigma"]).To(BeEquivalentTo(1.004))
+				for _, n := range tpl.Workflow {
+					node := n.(map[string]interface{})
+					if node["class_type"] == "DualModelGuider" {
+						Expect(node["inputs"].(map[string]interface{})).NotTo(HaveKey("negative"))
+					}
+					Expect(node["class_type"]).NotTo(Equal("ConditioningZeroOut"))
+				}
 			},
 			Entry("default-20", "ideogram4-lora-default-20.json", 20),
 			Entry("quality-48", "ideogram4-lora-quality-48.json", 48),
