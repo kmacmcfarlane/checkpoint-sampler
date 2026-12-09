@@ -35,10 +35,12 @@ MAIN_CFG = 7.0
 # of the schedule (sigma-space percent) to the end.
 OVERRIDE_START = 0.7
 OVERRIDE_END = 1.0
-# The reference sampler (ideogram-oss / musubi-tuner, initial_sigma=1.004) starts
-# just past pure noise. ComfyUI's Ideogram4Scheduler starts at ~0.9999; with that
-# start the model draws its "Image blocked by safety filter" card far more often
-# (9 of 12 vs 1 of 12 in the 2026-12-08 test, B-180). SetFirstSigma restores it.
+# musubi-tuner samples from --initial_sigma 1.004 (its own default, NOT the
+# ideogram-oss reference, whose schedule starts at ~0.99988 like ComfyUI's
+# Ideogram4Scheduler). In the 2026-12-08 test the model drew its "Image blocked by
+# safety filter" card on 9 of 12 images at ~0.99988 and 1 of 12 at 1.004 (B-180).
+# SetFirstSigma also scales the starting noise by 1.004, so this matches neither
+# exactly. Whether the default templates should keep it is an open decision.
 FIRST_SIGMA = 1.004
 
 COND_DIT = "checkpoints/ideogram-4/ideogram4_fp8_scaled.safetensors"
