@@ -3,6 +3,8 @@ package service_test
 import (
 	"fmt"
 	"io"
+	"os"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -20,16 +22,18 @@ func padStep(n int) string {
 
 // fakeCheckpointFS implements service.CheckpointFileSystem for testing.
 type fakeCheckpointFS struct {
-	files   map[string][]string // root → list of relative file paths
-	dirs    map[string]bool     // path → exists
-	subdirs map[string][]string // root → list of immediate subdirectory names
+	files    map[string][]string  // root → list of relative file paths
+	dirs     map[string]bool      // path → exists
+	subdirs  map[string][]string  // root → list of immediate subdirectory names
+	modTimes map[string]time.Time // path → mtime
 }
 
 func newFakeCheckpointFS() *fakeCheckpointFS {
 	return &fakeCheckpointFS{
-		files:   make(map[string][]string),
-		dirs:    make(map[string]bool),
-		subdirs: make(map[string][]string),
+		files:    make(map[string][]string),
+		dirs:     make(map[string]bool),
+		subdirs:  make(map[string][]string),
+		modTimes: make(map[string]time.Time),
 	}
 }
 
@@ -39,6 +43,13 @@ func (f *fakeCheckpointFS) ListSafetensorsFiles(root string) ([]string, error) {
 
 func (f *fakeCheckpointFS) DirectoryExists(path string) bool {
 	return f.dirs[path]
+}
+
+func (f *fakeCheckpointFS) ModTime(path string) (time.Time, error) {
+	if t, ok := f.modTimes[path]; ok {
+		return t, nil
+	}
+	return time.Time{}, os.ErrNotExist
 }
 
 func (f *fakeCheckpointFS) ListSubdirectories(root string) ([]string, error) {
@@ -59,6 +70,43 @@ var _ = Describe("DiscoveryService", func() {
 	})
 
 	Describe("Discover", func() {
+		// S-190: ModifiedAt is the newest checkpoint file mtime per run.
+		DescribeTable("modified_at for checkpoint-discovered runs",
+			func(files []string, mtimes map[string]time.Time, runName string, expected time.Time) {
+				fs.files["/ckpt"] = files
+				for k, v := range mtimes {
+					fs.modTimes[k] = v
+				}
+				discovery = service.NewDiscoveryService(fs, []string{"/ckpt"}, nil, "/samples", logger)
+
+				runs, err := discovery.Discover()
+
+				Expect(err).NotTo(HaveOccurred())
+				var found bool
+				for _, r := range runs {
+					if r.Name == runName {
+						found = true
+						Expect(r.ModifiedAt.Equal(expected)).To(BeTrue(), "got %v want %v", r.ModifiedAt, expected)
+					}
+				}
+				Expect(found).To(BeTrue())
+			},
+			Entry("newest of several checkpoint files",
+				[]string{"m-step00000100.safetensors", "m-step00000200.safetensors", "m-step00000300.safetensors"},
+				map[string]time.Time{
+					"/ckpt/m-step00000100.safetensors": time.Unix(100, 0),
+					"/ckpt/m-step00000200.safetensors": time.Unix(900, 0),
+					"/ckpt/m-step00000300.safetensors": time.Unix(500, 0),
+				}, "m", time.Unix(900, 0)),
+			Entry("files in a subdirectory",
+				[]string{"qwen/m-step00000100.safetensors"},
+				map[string]time.Time{"/ckpt/qwen/m-step00000100.safetensors": time.Unix(42, 0)},
+				"qwen/m", time.Unix(42, 0)),
+			Entry("stat failure leaves zero value",
+				[]string{"m-step00000100.safetensors"},
+				map[string]time.Time{}, "m", time.Time{}),
+		)
+
 		Context("suffix stripping and grouping", func() {
 			It("groups checkpoint files by base name after stripping step suffix", func() {
 				fs.files["/checkpoints"] = []string{

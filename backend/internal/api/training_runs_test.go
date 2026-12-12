@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -42,15 +43,24 @@ func checkpointRunID(svc *api.TrainingRunsService, n int) string {
 
 // fakeViewerDiscoveryFS implements service.ViewerFileSystem for testing.
 type fakeViewerDiscoveryFS struct {
-	subdirs map[string][]string // dir path → list of subdirectory names
-	errs    map[string]error    // dir path → error to return
+	subdirs  map[string][]string  // dir path → list of subdirectory names
+	errs     map[string]error     // dir path → error to return
+	modTimes map[string]time.Time // path → mtime
 }
 
 func newFakeViewerDiscoveryFS() *fakeViewerDiscoveryFS {
 	return &fakeViewerDiscoveryFS{
-		subdirs: make(map[string][]string),
-		errs:    make(map[string]error),
+		subdirs:  make(map[string][]string),
+		errs:     make(map[string]error),
+		modTimes: make(map[string]time.Time),
 	}
+}
+
+func (f *fakeViewerDiscoveryFS) ModTime(path string) (time.Time, error) {
+	if t, ok := f.modTimes[path]; ok {
+		return t, nil
+	}
+	return time.Time{}, os.ErrNotExist
 }
 
 func (f *fakeViewerDiscoveryFS) ListSubdirectories(root string) ([]string, error) {
@@ -69,8 +79,8 @@ func (f *fakeViewerDiscoveryFS) DirectoryExists(path string) bool {
 type fakeScanFS struct {
 	files      map[string][]string
 	errs       map[string]error
-	fileData   map[string][]byte   // file path -> content for ReadFile
-	existFiles map[string]bool     // explicit file existence for FileExists
+	fileData   map[string][]byte // file path -> content for ReadFile
+	existFiles map[string]bool   // explicit file existence for FileExists
 }
 
 func newFakeScanFS() *fakeScanFS {
@@ -125,9 +135,10 @@ func (f *fakeScanFS) ReadFile(path string) ([]byte, error) {
 
 // fakeCheckpointDiscoveryFS implements service.CheckpointFileSystem for testing.
 type fakeCheckpointDiscoveryFS struct {
-	safetensors map[string][]string // root → relative file paths
-	dirs        map[string]bool     // path → exists?
-	subdirs     map[string][]string // root → immediate subdirectory names
+	safetensors map[string][]string  // root → relative file paths
+	dirs        map[string]bool      // path → exists?
+	subdirs     map[string][]string  // root → immediate subdirectory names
+	modTimes    map[string]time.Time // path → mtime
 }
 
 func newFakeCheckpointDiscoveryFS() *fakeCheckpointDiscoveryFS {
@@ -135,6 +146,7 @@ func newFakeCheckpointDiscoveryFS() *fakeCheckpointDiscoveryFS {
 		safetensors: make(map[string][]string),
 		dirs:        make(map[string]bool),
 		subdirs:     make(map[string][]string),
+		modTimes:    make(map[string]time.Time),
 	}
 }
 
@@ -144,6 +156,13 @@ func (f *fakeCheckpointDiscoveryFS) ListSafetensorsFiles(root string) ([]string,
 
 func (f *fakeCheckpointDiscoveryFS) DirectoryExists(path string) bool {
 	return f.dirs[path]
+}
+
+func (f *fakeCheckpointDiscoveryFS) ModTime(path string) (time.Time, error) {
+	if t, ok := f.modTimes[path]; ok {
+		return t, nil
+	}
+	return time.Time{}, os.ErrNotExist
 }
 
 func (f *fakeCheckpointDiscoveryFS) ListSubdirectories(root string) ([]string, error) {
@@ -197,8 +216,33 @@ var _ = Describe("TrainingRunsService", func() {
 		return api.NewTrainingRunsService(viewerDiscovery, cpDiscovery, scanner, validator, watcher, nil)
 	}
 
-
 	Describe("List", func() {
+		// S-190: modified_at is emitted as RFC3339 when known, omitted otherwise.
+		It("maps modified_at to RFC3339 for both sources and omits it when unknown", func() {
+			viewerFS.subdirs[sampleDir] = []string{"known.safetensors", "unknown.safetensors"}
+			viewerFS.modTimes[sampleDir+"/known.safetensors"] = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+			cpFS.safetensors["/ckpt"] = []string{"ck-step00000100.safetensors", "ck-step00000200.safetensors"}
+			cpFS.modTimes["/ckpt/ck-step00000100.safetensors"] = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			cpFS.modTimes["/ckpt/ck-step00000200.safetensors"] = time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+			viewerDiscovery = service.NewViewerDiscoveryService(viewerFS, sampleDir, logger)
+			cpDiscovery = service.NewDiscoveryService(cpFS, []string{"/ckpt"}, nil, sampleDir, logger)
+			scanner = service.NewScanner(scanFS, sampleDir, logger)
+			svc := makeSvc(nil, nil)
+
+			samples, err := svc.List(context.Background(), &gentrainingruns.ListPayload{Source: "samples"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(samples).To(HaveLen(2))
+			Expect(samples[0].Name).To(Equal("known"))
+			Expect(samples[0].ModifiedAt).NotTo(BeNil())
+			Expect(*samples[0].ModifiedAt).To(Equal("2026-03-01T12:00:00Z"))
+			Expect(samples[1].ModifiedAt).To(BeNil())
+
+			cks, err := svc.List(context.Background(), &gentrainingruns.ListPayload{Source: "checkpoints"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cks).To(HaveLen(1))
+			Expect(*cks[0].ModifiedAt).To(Equal("2026-02-01T00:00:00Z"))
+		})
+
 		// AC1: Scanner discovers viewable content from sample output directories
 		It("returns empty slice when no sample directories found", func() {
 			viewerFS.subdirs[sampleDir] = []string{}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kmacmcfarlane/checkpoint-sampler/backend/internal/model"
 	"github.com/sirupsen/logrus"
@@ -15,6 +16,8 @@ import (
 type ViewerFileSystem interface {
 	ListSubdirectories(root string) ([]string, error)
 	DirectoryExists(path string) bool
+	// ModTime returns the modification time of the file or directory at path.
+	ModTime(path string) (time.Time, error)
 }
 
 // ViewerDiscoveryService discovers training runs by scanning the sample directory
@@ -60,6 +63,9 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 	// Map: training run name → list of checkpoints
 	runMap := make(map[string][]model.Checkpoint)
 
+	// Map: training run name → newest checkpoint sample directory mtime (zero when unknown)
+	modMap := make(map[string]time.Time)
+
 	// Map: training run name → decomposed metadata [trainingRunDir, studyLabel, studyOutputDir]
 	type runMeta struct {
 		trainingRunDir string
@@ -82,7 +88,7 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 	for _, entry := range topEntries {
 		if isCheckpointDirName(entry) {
 			// Legacy: checkpoint dir at root of sample_dir (no study)
-			d.addCheckpointDir(runMap, "", entry)
+			d.addCheckpointDir(runMap, modMap, "", entry)
 			// Legacy root: all decomposed fields empty (set on first encounter via addCheckpointDir key)
 		} else {
 			// Non-safetensors dir: either training_run dir (new layout) or study dir (legacy).
@@ -106,7 +112,7 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 				// entry = study_name, l1Entry = checkpoint filename
 				for _, cpEntry := range level1Entries {
 					if isCheckpointDirName(cpEntry) {
-						d.addCheckpointDir(runMap, entry, cpEntry)
+						d.addCheckpointDir(runMap, modMap, entry, cpEntry)
 						// Store metadata on first encounter (addCheckpointDir builds the key)
 						baseName := stripCheckpointSuffixes(cpEntry)
 						runName := entry + "/" + baseName
@@ -141,7 +147,7 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 						if isCheckpointDirName(l2Entry) {
 							// Non-LoRA: {training_run}/{study}/{checkpoint.safetensors}/
 							studyOutputDir := entry + "/" + studyNameEntry
-							d.addCheckpointDir(runMap, studyOutputDir, l2Entry)
+							d.addCheckpointDir(runMap, modMap, studyOutputDir, l2Entry)
 							baseName := stripCheckpointSuffixes(l2Entry)
 							runName := studyOutputDir + "/" + baseName
 							if _, ok := metaMap[runName]; !ok {
@@ -169,7 +175,7 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 							loraStudyOutputDir := entry + "/" + studyNameEntry + "/" + l2Entry
 							for _, cpEntry := range level3Entries {
 								if isCheckpointDirName(cpEntry) {
-									d.addCheckpointDir(runMap, loraStudyOutputDir, cpEntry)
+									d.addCheckpointDir(runMap, modMap, loraStudyOutputDir, cpEntry)
 									baseName := stripCheckpointSuffixes(cpEntry)
 									runName := loraStudyOutputDir + "/" + baseName
 									if _, ok := metaMap[runName]; !ok {
@@ -217,6 +223,7 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 			TrainingRunDir: meta.trainingRunDir,
 			StudyLabel:     meta.studyLabel,
 			StudyOutputDir: meta.studyOutputDir,
+			ModifiedAt:     modMap[name],
 		})
 	}
 
@@ -234,7 +241,7 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 // For new layout: "{training_run_name}/{study_name}" (e.g., "my-model/my-study")
 // For legacy layout: "{study_name}" or "" (root-level checkpoints).
 // cpDirName is the checkpoint directory name (e.g., "model-step00001000.safetensors").
-func (d *ViewerDiscoveryService) addCheckpointDir(runMap map[string][]model.Checkpoint, studyOutputDir string, cpDirName string) {
+func (d *ViewerDiscoveryService) addCheckpointDir(runMap map[string][]model.Checkpoint, modMap map[string]time.Time, studyOutputDir string, cpDirName string) {
 	filename := cpDirName // The directory name IS the checkpoint filename
 	baseName := stripCheckpointSuffixes(filename)
 
@@ -258,6 +265,16 @@ func (d *ViewerDiscoveryService) addCheckpointDir(runMap map[string][]model.Chec
 	}
 
 	runMap[runName] = append(runMap[runName], checkpoint)
+
+	// S-190: the checkpoint sample directory's mtime advances whenever images are
+	// added or removed, so it approximates "newest sample image" with a single stat
+	// instead of stat-ing every image. A stat failure leaves the mtime unknown.
+	mt, err := d.fs.ModTime(filepath.Join(d.sampleDir, filepath.FromSlash(studyOutputDir), cpDirName))
+	if err != nil {
+		d.logger.WithFields(logrus.Fields{"run": runName, "error": err.Error()}).Debug("failed to stat checkpoint sample directory")
+	} else if mt.After(modMap[runName]) {
+		modMap[runName] = mt
+	}
 }
 
 // isCheckpointDirName returns true if the directory name ends with ".safetensors",

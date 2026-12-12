@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kmacmcfarlane/checkpoint-sampler/backend/internal/model"
 	"github.com/sirupsen/logrus"
@@ -26,6 +27,8 @@ type CheckpointFileSystem interface {
 	// ListSubdirectories returns the names of immediate subdirectories under root.
 	// Implementations return an empty slice (not an error) when root does not exist.
 	ListSubdirectories(root string) ([]string, error)
+	// ModTime returns the modification time of the file or directory at path.
+	ModTime(path string) (time.Time, error)
 }
 
 // DiscoveryService discovers training runs by scanning checkpoint and LoRA directories.
@@ -81,6 +84,8 @@ func (d *DiscoveryService) Discover() ([]model.TrainingRun, error) {
 	runMap := make(map[string][]model.Checkpoint)
 	// Map: training run name → kind (determined by directory source)
 	kindMap := make(map[string]model.TrainingRunKind)
+	// Map: training run name → newest checkpoint file mtime (zero when unknown)
+	modMap := make(map[string]time.Time)
 
 	for _, src := range sources {
 		for dirIdx, dir := range src.dirs {
@@ -103,6 +108,7 @@ func (d *DiscoveryService) Discover() ([]model.TrainingRun, error) {
 				"file_count": len(files),
 			}).Debug("found safetensors files")
 
+			dir0 := dir
 			for _, relPath := range files {
 				filename := path.Base(relPath)
 				baseName := stripCheckpointSuffixes(filename)
@@ -135,6 +141,14 @@ func (d *DiscoveryService) Discover() ([]model.TrainingRun, error) {
 
 				runMap[runName] = append(runMap[runName], checkpoint)
 				kindMap[runName] = src.kind
+
+				// S-190: track the newest checkpoint file mtime for recency sorting.
+				// A stat failure leaves the run's mtime unknown rather than failing discovery.
+				if mt, err := d.fs.ModTime(filepath.Join(dir0, relPath)); err != nil {
+					d.logger.WithFields(logrus.Fields{"file": relPath, "error": err.Error()}).Debug("failed to stat checkpoint file")
+				} else if mt.After(modMap[runName]) {
+					modMap[runName] = mt
+				}
 			}
 		}
 	}
@@ -173,6 +187,7 @@ func (d *DiscoveryService) Discover() ([]model.TrainingRun, error) {
 			Kind:        kindMap[name],
 			Checkpoints: checkpoints,
 			HasSamples:  hasSamples,
+			ModifiedAt:  modMap[name],
 		})
 	}
 

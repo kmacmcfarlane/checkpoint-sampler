@@ -3,6 +3,8 @@ package service_test
 import (
 	"fmt"
 	"io"
+	"os"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -13,14 +15,16 @@ import (
 
 // fakeViewerFS implements service.ViewerFileSystem for testing.
 type fakeViewerFS struct {
-	subdirs map[string][]string // dir path → list of subdirectory names
-	errs    map[string]error    // dir path → error to return
+	subdirs  map[string][]string  // dir path → list of subdirectory names
+	errs     map[string]error     // dir path → error to return
+	modTimes map[string]time.Time // path → mtime
 }
 
 func newFakeViewerFS() *fakeViewerFS {
 	return &fakeViewerFS{
-		subdirs: make(map[string][]string),
-		errs:    make(map[string]error),
+		subdirs:  make(map[string][]string),
+		errs:     make(map[string]error),
+		modTimes: make(map[string]time.Time),
 	}
 }
 
@@ -29,6 +33,13 @@ func (f *fakeViewerFS) ListSubdirectories(root string) ([]string, error) {
 		return nil, err
 	}
 	return f.subdirs[root], nil
+}
+
+func (f *fakeViewerFS) ModTime(path string) (time.Time, error) {
+	if t, ok := f.modTimes[path]; ok {
+		return t, nil
+	}
+	return time.Time{}, os.ErrNotExist
 }
 
 func (f *fakeViewerFS) DirectoryExists(path string) bool {
@@ -50,6 +61,50 @@ var _ = Describe("ViewerDiscoveryService", func() {
 	})
 
 	Describe("DiscoverViewable", func() {
+		// S-190: ModifiedAt is the newest checkpoint sample directory mtime per run.
+		DescribeTable("modified_at for viewer-discovered runs",
+			func(layout map[string][]string, mtimes map[string]time.Time, runName string, expected time.Time) {
+				for k, v := range layout {
+					fs.subdirs[k] = v
+				}
+				for k, v := range mtimes {
+					fs.modTimes[k] = v
+				}
+				svc = service.NewViewerDiscoveryService(fs, "/samples", logger)
+
+				runs, err := svc.DiscoverViewable()
+
+				Expect(err).NotTo(HaveOccurred())
+				var found bool
+				for _, r := range runs {
+					if r.Name == runName {
+						found = true
+						Expect(r.ModifiedAt.Equal(expected)).To(BeTrue(), "got %v want %v", r.ModifiedAt, expected)
+					}
+				}
+				Expect(found).To(BeTrue())
+			},
+			Entry("legacy root: newest of the checkpoint dirs",
+				map[string][]string{"/samples": {"m-step00000100.safetensors", "m-step00000200.safetensors"}},
+				map[string]time.Time{
+					"/samples/m-step00000100.safetensors": time.Unix(1000, 0),
+					"/samples/m-step00000200.safetensors": time.Unix(3000, 0),
+				}, "m", time.Unix(3000, 0)),
+			Entry("new layout: study checkpoint dirs",
+				map[string][]string{
+					"/samples":           {"run"},
+					"/samples/run":       {"study"},
+					"/samples/run/study": {"m-step00000100.safetensors", "m-step00000200.safetensors"},
+				},
+				map[string]time.Time{
+					"/samples/run/study/m-step00000100.safetensors": time.Unix(5000, 0),
+					"/samples/run/study/m-step00000200.safetensors": time.Unix(4000, 0),
+				}, "run/study/m", time.Unix(5000, 0)),
+			Entry("unknown mtime leaves zero value",
+				map[string][]string{"/samples": {"m.safetensors"}},
+				map[string]time.Time{}, "m", time.Time{}),
+		)
+
 		// AC1: Scanner discovers viewable content from sample output directories
 		Context("legacy (root-level) checkpoint directories", func() {
 			It("discovers training runs from .safetensors directories at root of sample_dir", func() {
@@ -526,7 +581,7 @@ var _ = Describe("ViewerDiscoveryService", func() {
 				fs.subdirs["/samples/my-run"] = []string{"study-abc"}
 				fs.subdirs["/samples/my-run/study-abc"] = []string{
 					"my-run-step00001000.safetensors", // non-LoRA checkpoint
-					"sd15",                             // LoRA base model dir
+					"sd15",                            // LoRA base model dir
 				}
 				fs.subdirs["/samples/my-run/study-abc/sd15"] = []string{
 					"lora-step00001000.safetensors",

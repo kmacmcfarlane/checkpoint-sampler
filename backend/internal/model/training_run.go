@@ -1,5 +1,7 @@
 package model
 
+import "time"
+
 // TrainingRunKind distinguishes how a training run was discovered.
 type TrainingRunKind string
 
@@ -29,6 +31,10 @@ type TrainingRun struct {
 	// StudyOutputDir is the full path prefix between sample_dir and checkpoint dirs.
 	// New layout: "my-model/My Study". Legacy study: "my-study". Legacy root: "".
 	StudyOutputDir string
+	// ModifiedAt is the recency of the run: the newest checkpoint file mtime
+	// (checkpoint source) or newest sample checkpoint-directory mtime (viewer
+	// source). Zero when unknown.
+	ModifiedAt time.Time
 }
 
 // Checkpoint represents a single .safetensors checkpoint file within a training run.

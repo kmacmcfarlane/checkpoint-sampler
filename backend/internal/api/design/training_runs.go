@@ -95,6 +95,10 @@ var TrainingRunResponse = Type("TrainingRunResponse", func() {
 	Attribute("training_run_dir", String, "Top-level sample directory name (viewer source only)")
 	Attribute("study_label", String, "Study directory name (viewer source only)")
 	Attribute("study_output_dir", String, "Full study output directory prefix for scan/validation scoping (viewer source only)")
+	Attribute("modified_at", String, "RFC3339 timestamp of the run's most recent activity: newest checkpoint file mtime (source=checkpoints) or newest sample checkpoint-directory mtime (source=samples). Omitted when unknown. Used by clients to sort newest first.", func() {
+		Format(FormatDateTime)
+		Example("2026-03-01T12:00:00Z")
+	})
 	Required("id", "name", "kind", "checkpoint_count", "has_samples", "checkpoints")
 })
 

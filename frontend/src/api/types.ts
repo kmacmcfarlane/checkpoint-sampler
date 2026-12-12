@@ -84,6 +84,12 @@ export interface TrainingRun {
   study_label?: string
   /** Full study output directory prefix for scan/validation scoping (viewer source only). */
   study_output_dir?: string
+  /**
+   * S-190: RFC3339 timestamp of the run's most recent activity (newest checkpoint
+   * file mtime for source=checkpoints, newest sample directory mtime for
+   * source=samples). Absent when unknown. Used to sort dropdowns newest first.
+   */
+  modified_at?: string
 }
 
 /** An image returned from a scan. */

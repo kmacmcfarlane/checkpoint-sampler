@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"os"
+	"time"
 	"context"
 	"database/sql"
 	"errors"
@@ -249,6 +251,10 @@ func (f *fakeCheckpointFileSystem) DirectoryExists(path string) bool {
 
 func (f *fakeCheckpointFileSystem) ListSubdirectories(root string) ([]string, error) {
 	return nil, nil
+}
+
+func (f *fakeCheckpointFileSystem) ModTime(path string) (time.Time, error) {
+	return time.Time{}, os.ErrNotExist
 }
 
 var _ = Describe("SampleJobsService", func() {

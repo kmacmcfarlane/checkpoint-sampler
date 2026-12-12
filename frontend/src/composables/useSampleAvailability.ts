@@ -1,4 +1,5 @@
 import { ref, computed, type Ref, type ComputedRef } from 'vue'
+import { sortNewestFirst, parseModifiedAt } from '../lib/recency'
 import type {
   TrainingRun,
   Study,
@@ -113,7 +114,8 @@ export function useSampleAvailability(options: UseSampleAvailabilityOptions): Us
   // Training run select options (filtered by showAllRuns)
   // Each option includes _dualBead metadata for the renderLabel function.
   const trainingRunOptions = computed<TrainingRunOption[]>(() => {
-    return trainingRuns.value
+    // S-190: newest run first; runs without modified_at last, ties keep API order.
+    return sortNewestFirst(trainingRuns.value, run => parseModifiedAt(run.modified_at))
       .filter(run => {
         if (showAllRuns.value) return true
         return getRunStatus(run) === 'empty'

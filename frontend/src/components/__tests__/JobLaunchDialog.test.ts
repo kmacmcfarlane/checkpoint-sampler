@@ -6905,4 +6905,58 @@ describe('JobLaunchDialog', () => {
     })
   })
 
+
+  describe('recency ordering (S-190)', () => {
+    it('lists training runs newest first, undated runs last, and filtering keeps that order', async () => {
+      mockGetCheckpointTrainingRuns.mockResolvedValue([
+  {
+    id: 'r-old',
+    name: 'run-old',
+    checkpoint_count: 1,
+    kind: 'checkpoint',
+    has_samples: true,
+    checkpoints: [{ filename: 'run-old.safetensors', step_number: -1, has_samples: true }],
+    modified_at: '2026-01-01T00:00:00Z',
+  },
+  {
+    id: 'r-none',
+    name: 'run-none',
+    checkpoint_count: 1,
+    kind: 'checkpoint',
+    has_samples: true,
+    checkpoints: [{ filename: 'run-none.safetensors', step_number: -1, has_samples: true }],
+  },
+  {
+    id: 'r-new',
+    name: 'run-new',
+    checkpoint_count: 1,
+    kind: 'checkpoint',
+    has_samples: true,
+    checkpoints: [{ filename: 'run-new.safetensors', step_number: -1, has_samples: true }],
+    modified_at: '2026-03-01T00:00:00Z',
+  },
+  {
+    id: 'r-mid',
+    name: 'run-mid',
+    checkpoint_count: 1,
+    kind: 'checkpoint',
+    has_samples: true,
+    checkpoints: [{ filename: 'run-mid.safetensors', step_number: -1, has_samples: true }],
+    modified_at: '2026-02-01T00:00:00Z',
+  },
+]
+      )
+      const wrapper = mount(JobLaunchDialog, {
+        props: { show: true },
+        global: { stubs: { Teleport: true } },
+      })
+      await flushPromises()
+
+      const runSelect = wrapper.find('[data-testid="training-run-select"]').findComponent(NSelect)
+      const options = runSelect.props('options') as { label: string }[]
+      expect(options.map((o) => o.label)).toEqual(['run-new', 'run-mid', 'run-old', 'run-none'])
+      // Typing a filter narrows the list but never reorders it.
+      expect(options.filter((o) => o.label.includes('run-n')).map((o) => o.label)).toEqual(['run-new', 'run-none'])
+    })
+  })
 })

@@ -954,4 +954,63 @@ describe('TrainingRunSelector', () => {
       expect(empty.exists()).toBe(false)
     })
   })
+
+  describe('recency ordering (S-190)', () => {
+    const grouped = (id: string, group: string, study: string, mod?: string): TrainingRun => ({
+      id,
+      name: `${group}/${study}/m`,
+      checkpoint_count: 1,
+      kind: 'checkpoint',
+      has_samples: true,
+      checkpoints: [{ filename: 'm.safetensors', step_number: -1, has_samples: true }],
+      training_run_dir: group,
+      study_label: study,
+      study_output_dir: `${group}/${study}`,
+      ...(mod ? { modified_at: mod } : {}),
+    })
+
+    it('lists training-run groups newest first using the max modified_at of each group', async () => {
+      mockGetTrainingRuns.mockResolvedValue([
+        grouped('a1', 'alpha', 's1', '2026-01-01T00:00:00Z'),
+        grouped('b1', 'bravo', 's1', '2026-01-05T00:00:00Z'),
+        grouped('b2', 'bravo', 's2', '2026-03-01T00:00:00Z'),
+        grouped('c1', 'charlie', 's1', '2026-02-01T00:00:00Z'),
+        grouped('n1', 'nodate', 's1'),
+      ])
+      const wrapper = mount(TrainingRunSelector)
+      await flushPromises()
+
+      const options = wrapper.findAllComponents(NSelect)[0].props('options') as { value: string }[]
+      expect(options.map((o) => o.value)).toEqual(['bravo', 'charlie', 'alpha', 'nodate'])
+      // Filtering (typing) narrows the list without reordering it.
+      const filtered = options.filter((o) => /a/.test(o.value))
+      expect(filtered.map((o) => o.value)).toEqual(['bravo', 'charlie', 'alpha', 'nodate'])
+      expect(options.filter((o) => /r/.test(o.value)).map((o) => o.value)).toEqual(['bravo', 'charlie'])
+    })
+
+    it('keeps API order for groups with no modified_at', async () => {
+      mockGetTrainingRuns.mockResolvedValue(sampleRuns)
+      const wrapper = mount(TrainingRunSelector)
+      await flushPromises()
+
+      const options = wrapper.findAllComponents(NSelect)[0].props('options') as { value: string }[]
+      expect(options.map((o) => o.value)).toEqual(['psai4rt v0.3.0 qwen', 'sdxl finetune'])
+    })
+
+    it('lists studies newest first with undated studies last', async () => {
+      mockGetTrainingRuns.mockResolvedValue([
+        grouped('s1', 'grp', 'old', '2026-01-01T00:00:00Z'),
+        grouped('s2', 'grp', 'undated'),
+        grouped('s3', 'grp', 'newest', '2026-04-01T00:00:00Z'),
+        grouped('s4', 'grp', 'mid', '2026-02-01T00:00:00Z'),
+      ])
+      const wrapper = mount(TrainingRunSelector)
+      await flushPromises()
+      selectGroup(wrapper, 'grp')
+      await nextTick()
+
+      const studyOptions = wrapper.findAllComponents(NSelect)[1].props('options') as { label: string }[]
+      expect(studyOptions.map((o) => o.label)).toEqual(['newest', 'mid', 'old', 'undated'])
+    })
+  })
 })

@@ -6,6 +6,7 @@ import type { TrainingRun } from '../api/types'
 import { apiClient } from '../api/client'
 import { useGenerateInputsPersistence } from '../composables/useGenerateInputsPersistence'
 import { useLastTrainingRun } from '../composables/useLastTrainingRun'
+import { sortNewestFirst, maxModifiedAt, parseModifiedAt } from '../lib/recency'
 
 const props = defineProps<{
   /** Auto-select this training run ID if provided (used for restoring from localStorage). */
@@ -149,7 +150,13 @@ const renderWrappedTag: SelectRenderTag = ({ option }) => {
 
 /** Options for the first dropdown (Training Run). */
 const groupOptions = computed(() => {
-  return Array.from(trainingRunGroups.value.entries()).map(([key, runs]) => {
+  // S-190: newest group first (group time = max modified_at of its runs); groups
+  // with no timestamp last; ties keep insertion order.
+  const entries = sortNewestFirst(
+    Array.from(trainingRunGroups.value.entries()),
+    ([, runs]) => maxModifiedAt(runs.map((r) => r.modified_at)),
+  )
+  return entries.map(([key, runs]) => {
     // Determine the kind for the group. If all runs share the same kind, use it.
     // If mixed (shouldn't normally happen), default to 'checkpoint'.
     const kinds = new Set(runs.map(r => r.kind).filter(Boolean))
@@ -186,7 +193,8 @@ const selectedGroupRuns = computed(() => {
 
 /** Options for the second dropdown (Study). */
 const studyOptions = computed(() => {
-  return selectedGroupRuns.value.map((run) => ({
+  // S-190: newest study first; runs with no modified_at last (stable).
+  return sortNewestFirst(selectedGroupRuns.value, (run) => parseModifiedAt(run.modified_at)).map((run) => ({
     label: run.study_label || run.name,
     value: run.study_output_dir || '',
   }))

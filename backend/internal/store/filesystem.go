@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kmacmcfarlane/checkpoint-sampler/backend/internal/fileformat"
 	"github.com/sirupsen/logrus"
@@ -98,6 +99,15 @@ func (fs *FileSystem) ListSafetensorsFiles(root string) ([]string, error) {
 func (fs *FileSystem) DirectoryExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+// ModTime returns the modification time of the file or directory at path.
+func (fs *FileSystem) ModTime(path string) (time.Time, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return info.ModTime(), nil
 }
 
 // FileExists reports whether the given path exists and is a regular file.

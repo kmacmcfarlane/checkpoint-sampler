@@ -117,6 +117,9 @@ the training run selector's empty state can name the exact paths being scanned).
 
 - `list` accepts `source` (`samples`|`checkpoints`, default `samples`) and `refresh` (default `false`, forces a
   fresh filesystem rescan, bypassing the FSState cache — B-142).
+- Each `TrainingRunResponse` carries an optional `modified_at` (RFC3339, S-190): the newest checkpoint file mtime
+  for `source=checkpoints`, or the newest mtime among the run's sample checkpoint directories for `source=samples`.
+  Omitted when unknown. The frontend sorts the training-run and study dropdowns newest first by it.
 - `validate` accepts optional `study_id` and `study_output_dir` query params for study-aware validation.
 - `scan` accepts optional `study_name` to scope the scan to a study subdirectory.
 

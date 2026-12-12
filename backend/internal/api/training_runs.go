@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	gentrainingruns "github.com/kmacmcfarlane/checkpoint-sampler/backend/internal/api/gen/training_runs"
 	"github.com/kmacmcfarlane/checkpoint-sampler/backend/internal/fileformat"
@@ -112,6 +113,10 @@ func (s *TrainingRunsService) List(ctx context.Context, p *gentrainingruns.ListP
 		}
 		if tr.StudyOutputDir != "" {
 			resp.StudyOutputDir = &tr.StudyOutputDir
+		}
+		if !tr.ModifiedAt.IsZero() {
+			modifiedAt := tr.ModifiedAt.UTC().Format(time.RFC3339)
+			resp.ModifiedAt = &modifiedAt
 		}
 		result = append(result, resp)
 	}

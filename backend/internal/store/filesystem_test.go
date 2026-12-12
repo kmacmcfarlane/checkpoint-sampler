@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"time"
 	"errors"
 	"io"
 	"os"
@@ -89,6 +90,27 @@ var _ = Describe("FileSystem", func() {
 				Expect(lc.EntriesAtLevel(logrus.ErrorLevel)).To(BeEmpty(), "expected no error-level log entries for a missing directory")
 				Expect(lc.EntriesAtLevel(logrus.DebugLevel)).NotTo(BeEmpty(), "expected at least one debug-level log entry for a missing directory")
 			})
+		})
+	})
+
+	Describe("ModTime", func() {
+		It("returns the modification time of a file or directory", func() {
+			f := filepath.Join(tmpDir, "a.safetensors")
+			Expect(os.WriteFile(f, []byte("x"), 0o644)).To(Succeed())
+			want := time.Date(2025, 5, 5, 5, 5, 5, 0, time.UTC)
+			Expect(os.Chtimes(f, want, want)).To(Succeed())
+
+			got, err := fs.ModTime(f)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.Equal(want)).To(BeTrue())
+
+			_, err = fs.ModTime(tmpDir)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("returns an error for a missing path", func() {
+			_, err := fs.ModTime(filepath.Join(tmpDir, "nope"))
+			Expect(err).To(HaveOccurred())
 		})
 	})
 

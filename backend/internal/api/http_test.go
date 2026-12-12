@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"time"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -53,6 +54,10 @@ func (f *fakeCheckpointFS) DirectoryExists(path string) bool {
 
 func (f *fakeCheckpointFS) ListSubdirectories(root string) ([]string, error) {
 	return nil, nil
+}
+
+func (f *fakeCheckpointFS) ModTime(path string) (time.Time, error) {
+	return time.Time{}, os.ErrNotExist
 }
 
 var _ = Describe("NewHTTPHandler", func() {

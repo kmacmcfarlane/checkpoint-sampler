@@ -5,6 +5,9 @@ Older entries are condensed to titles only — see git history for full details.
 
 ## Unreleased
 
+### S-190: training-run dropdowns sorted newest first
+- The viewer's training-run and study dropdowns and the Generate Samples training-run dropdown list the newest runs first (new optional `modified_at` on `TrainingRunResponse`: newest checkpoint file mtime, or newest sample directory mtime for the viewer); typing still filters and keeps that order, undated runs go last
+
 ### S-189: wider prompt tooltip in the grid
 - The prompt tooltip on grid headers is 560px wide (was 280px), capped at 90% of the viewport, so long (JSON) prompts read with less wrapping
 
