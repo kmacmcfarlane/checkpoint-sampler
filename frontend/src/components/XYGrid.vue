@@ -83,6 +83,13 @@ function getHeaderTooltip(dimensionName: string | undefined, value: string): str
 const PROMPT_TOOLTIP_STYLE = 'white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow-y: auto;'
 
 /**
+ * S-189: header tooltips are twice the old 280px so long (JSON) prompts read without heavy
+ * wrapping, and never wider than the viewport.
+ */
+const PROMPT_TOOLTIP_WIDTH = 560
+const PROMPT_TOOLTIP_BODY_STYLE = 'max-width: 90vw;'
+
+/**
  * Precomputed map of cellKey → image for every combination of current x/y values.
  * Ensures getImage (a Map lookup) is called exactly once per cell per render.
  */
@@ -291,7 +298,8 @@ const flatGridStyle = computed(() => ({
           :key="'ch-' + xVal"
           trigger="hover"
           :disabled="!getHeaderTooltip(xDimension!.name, xVal)"
-          :width="280"
+          :width="PROMPT_TOOLTIP_WIDTH"
+          :style="PROMPT_TOOLTIP_BODY_STYLE"
           :content-style="PROMPT_TOOLTIP_STYLE"
         >
           <template #trigger>
@@ -324,7 +332,8 @@ const flatGridStyle = computed(() => ({
           <NTooltip
             trigger="hover"
             :disabled="!getHeaderTooltip(yDimension!.name, yVal)"
-            :width="280"
+            :width="PROMPT_TOOLTIP_WIDTH"
+            :style="PROMPT_TOOLTIP_BODY_STYLE"
             :content-style="PROMPT_TOOLTIP_STYLE"
           >
             <template #trigger>

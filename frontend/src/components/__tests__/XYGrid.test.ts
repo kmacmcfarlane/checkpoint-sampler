@@ -1275,6 +1275,23 @@ describe('XYGrid', () => {
       expect(tooltips[0].props('contentStyle')).toContain('pre-wrap')
     })
 
+    it('AC (S-189): prompt header tooltips are 560px wide (twice the old 280px), capped to the viewport', () => {
+      const wrapper = mountGrid({
+        dimensions: [promptDimension, yDimension],
+        images: promptImages,
+        xDimensionName: 'prompt_name',
+        yDimensionName: 'step',
+        promptTextMap: { forest: 'a forest', city: 'a city' },
+      })
+
+      const tooltips = wrapper.findAllComponents(NTooltip)
+      expect(tooltips.length).toBeGreaterThan(0)
+      for (const tooltip of tooltips) {
+        expect(tooltip.props('width')).toBe(560)
+        expect(tooltip.attributes('style') ?? tooltip.vm.$attrs.style).toContain('max-width: 90vw')
+      }
+    })
+
     it('AC: non-prompt dimension headers show no tooltip, even when a value coincidentally matches a map key', () => {
       // 'seed' values ('42', '123') are not prompt names, but pass a map with a coincidental key
       // to prove the gating is on dimension identity, not merely on map membership.

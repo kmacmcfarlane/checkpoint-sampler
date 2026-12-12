@@ -5,6 +5,9 @@ Older entries are condensed to titles only — see git history for full details.
 
 ## Unreleased
 
+### S-189: wider prompt tooltip in the grid
+- The prompt tooltip on grid headers is 560px wide (was 280px), capped at 90% of the viewport, so long (JSON) prompts read with less wrapping
+
 ### S-186: Ideogram 4 templates matching ComfyUI's own graph as the default
 - `ideogram4-lora-{default-20,quality-48,turbo-12}.json` now follow ComfyUI's Ideogram 4 template (the operator's review setup): one sampling pass with a `CFGOverride` dropping the CFG to min(CFG, 3) from 70% of the schedule. The musubi-style exact-split templates moved to `ideogram4-lora-<preset>-musubi.json` for comparisons with musubi's grids. **Behaviour change**: studies using `ideogram4-lora-default-20.json` etc. now sample the ComfyUI way; switch them to the `-musubi` name to keep the old behaviour
 - `polish_guider` may tag a `CFGOverride` node (cfg = min(item CFG, template cfg), window unchanged)
