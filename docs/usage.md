@@ -72,6 +72,33 @@ runs) LoRA strength pairs.
 4. Save the Study, then close the "Manage Studies" panel to return to the Generate
    Samples dialog.
 
+#### A study is a reusable template, not an experiment
+
+A study describes *what to render* — prompts × seeds × LoRA strengths × settings (CFG
+values, steps, sampler/scheduler, resolution, workflow template). It is applied to *any*
+training run's checkpoints when you launch a sample job; images land under
+`<training run>/<study>/<base model>/<checkpoint>/`, so the same study used on two runs
+gives directly comparable grids. An experiment is a choice of **runs and checkpoints**
+for an existing study — do not create a new study per question. Keep a small library of
+standard studies (for example a quick one, a thorough one with more strengths, a CFG
+comparison, and one per real-world prompt set) and reuse them.
+
+- **Everything multiplies.** Every seed and every resolution is rendered for every prompt,
+  at every CFG, strength and other axis value. Group prompts that share a size and seed
+  set into one study; a prompt that needs its own size (e.g. a 2000×768 title strip) or
+  its own seed goes in its own study. Per-prompt overrides are proposed in S-191.
+- **The base model.** Add a LoRA strength of 0.0 to a study to include the untrained base
+  model next to the checkpoints (a strength-0 render is identical to the base). With
+  S-188, the job launch dialog's **Include base model images** option (on by default for
+  LoRA runs) renders the base once per study cell into a `base` checkpoint instead, and
+  strength 0 is no longer needed.
+- **Viewing.** Every study axis (checkpoint, prompt, seed, CFG, LoRA strength, …) is a
+  dimension in the viewer that can be put on the X or Y axis or a slider. The viewer
+  shows one training run at a time, so the same study on several runs appears under
+  each run's entry in the training-run dropdown.
+- **Changing a study.** Adding a value (a seed, a strength) to a study and relaunching
+  with **only missing** renders just the new cells; existing images are kept.
+
 ### Step 3: Launch a Sample Job
 
 Back in the **Generate Samples** dialog:

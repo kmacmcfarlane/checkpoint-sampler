@@ -5,6 +5,9 @@ Older entries are condensed to titles only — see git history for full details.
 
 ## Unreleased
 
+### Docs: studies are reusable templates
+- `docs/usage.md` explains that a study is a reusable template applied to any run's checkpoints (axes multiply; base model via strength 0 or S-188; viewer axes; adding values with only-missing), and `docs/workflows.md` tabulates the CFG axis semantics of the Ideogram templates
+
 ### S-188: base-model images in sample runs
 - Generate Samples has an "Include base model images" checkbox (checked by default) for LoRA runs; hidden for checkpoint runs, which have no separate base model. New optional `include_base_images` on the create-job payload. The image-count preview includes the base images
 - The job renders the study's cells once with no LoRA effect on the job's base model (prompt x seed x cfg x steps x sampler/scheduler x resolution x VAE x text encoder x shift; not per checkpoint or LoRA strength). The executor bypasses the workflow's `lora_loader` node(s) for these items, so no LoRA file is needed. `missing_only` skips base images already on disk; they count in the job's items and progress
