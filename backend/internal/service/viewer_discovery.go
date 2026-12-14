@@ -74,6 +74,11 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 	}
 	metaMap := make(map[string]runMeta)
 
+	// S-188: LoRA study output dirs (…/{study}/{base_model}) that hold a
+	// base-model pseudo-checkpoint directory. The base images are not a run of
+	// their own; they join every run found in the same study output dir.
+	baseDirs := make(map[string]struct{})
+
 	// List top-level entries under sample_dir
 	topEntries, err := d.fs.ListSubdirectories(d.sampleDir)
 	if err != nil {
@@ -174,6 +179,10 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 							// studyOutputDir for LoRA includes base_model_name
 							loraStudyOutputDir := entry + "/" + studyNameEntry + "/" + l2Entry
 							for _, cpEntry := range level3Entries {
+								if model.IsBaseCheckpoint(cpEntry) {
+									baseDirs[loraStudyOutputDir] = struct{}{}
+									continue
+								}
 								if isCheckpointDirName(cpEntry) {
 									d.addCheckpointDir(runMap, modMap, loraStudyOutputDir, cpEntry)
 									baseName := stripCheckpointSuffixes(cpEntry)
@@ -194,11 +203,28 @@ func (d *ViewerDiscoveryService) DiscoverViewable() ([]model.TrainingRun, error)
 		}
 	}
 
+	// S-188: attach the base-model pseudo-checkpoint to each run of its study.
+	for name, meta := range metaMap {
+		if _, ok := baseDirs[meta.studyOutputDir]; ok {
+			runMap[name] = append(runMap[name], model.Checkpoint{
+				Filename:     model.BaseCheckpointFilename,
+				RelativePath: model.BaseCheckpointFilename,
+				StepNumber:   0,
+				HasSamples:   true,
+			})
+		}
+	}
+
 	// Build training runs from the map
 	runs := make([]model.TrainingRun, 0, len(runMap))
 	for name, checkpoints := range runMap {
 		// Sort checkpoints by step number (final checkpoint sorted last)
 		sort.Slice(checkpoints, func(i, j int) bool {
+			// S-188: the base-model pseudo-checkpoint sorts before every real one.
+			bi, bj := model.IsBaseCheckpoint(checkpoints[i].Filename), model.IsBaseCheckpoint(checkpoints[j].Filename)
+			if bi != bj {
+				return bi
+			}
 			si, sj := checkpoints[i].StepNumber, checkpoints[j].StepNumber
 			if si == -1 && sj == -1 {
 				return checkpoints[i].Filename < checkpoints[j].Filename

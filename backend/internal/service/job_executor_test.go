@@ -1211,6 +1211,114 @@ var _ = Describe("JobExecutor", func() {
 			Expect(inputs10["strength_clip"]).To(Equal(0.7))
 		})
 
+		// S-188: base-model items bypass the LoRA loader instead of needing a LoRA file.
+		Describe("base-model items (S-188)", func() {
+			var template model.WorkflowTemplate
+			BeforeEach(func() {
+				template = model.WorkflowTemplate{
+					Name: "lora.json",
+					Workflow: map[string]interface{}{
+						"1": map[string]interface{}{
+							"inputs": map[string]interface{}{"unet_name": ""},
+							"_meta":  map[string]interface{}{"cs_role": "unet_loader"},
+						},
+						"2": map[string]interface{}{
+							"inputs": map[string]interface{}{
+								"model": []interface{}{"1", 0},
+								"clip":  []interface{}{"5", 0},
+							},
+							"_meta": map[string]interface{}{"cs_role": "lora_loader"},
+						},
+						"3": map[string]interface{}{
+							"inputs": map[string]interface{}{"text": "", "clip": []interface{}{"2", 1}},
+							"_meta":  map[string]interface{}{"cs_role": "positive_prompt"},
+						},
+						"4": map[string]interface{}{
+							"inputs": map[string]interface{}{"model": []interface{}{"2", 0}, "seed": 0},
+							"_meta":  map[string]interface{}{"cs_role": "sampler"},
+						},
+						"5": map[string]interface{}{"inputs": map[string]interface{}{"clip_name": "x"}},
+					},
+					Roles: map[string][]string{
+						"unet_loader":     {"1"},
+						"lora_loader":     {"2"},
+						"positive_prompt": {"3"},
+						"sampler":         {"4"},
+					},
+				}
+			})
+
+			// AC: executor substitution for base items: LoRA loader bypassed
+			It("removes the lora_loader and rewires its consumers to its sources", func() {
+				job := model.SampleJob{ID: "j", BaseModel: "models/unet/base.safetensors"}
+				item := model.SampleJobItem{CheckpointFilename: model.BaseCheckpointFilename, PromptText: "a cat", Seed: 7}
+
+				result, err := executor.substituteWorkflow(template, job, item)
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(result).NotTo(HaveKey("2"))
+				sampler := result["4"].(map[string]interface{})["inputs"].(map[string]interface{})
+				Expect(sampler["model"]).To(Equal([]interface{}{"1", float64(0)}))
+				prompt := result["3"].(map[string]interface{})["inputs"].(map[string]interface{})
+				Expect(prompt["clip"]).To(Equal([]interface{}{"5", float64(0)}))
+				Expect(prompt["text"]).To(Equal("a cat"))
+				unet := result["1"].(map[string]interface{})["inputs"].(map[string]interface{})
+				Expect(unet["unet_name"]).To(Equal("models/unet/base.safetensors"))
+				// the template itself is untouched
+				Expect(template.Workflow).To(HaveKey("2"))
+			})
+
+			It("handles a model-only lora loader", func() {
+				template.Workflow["2"] = map[string]interface{}{
+					"inputs": map[string]interface{}{"model": []interface{}{"1", 0}},
+					"_meta":  map[string]interface{}{"cs_role": "lora_loader"},
+				}
+				template.Workflow["3"].(map[string]interface{})["inputs"] = map[string]interface{}{"text": ""}
+				job := model.SampleJob{ID: "j", BaseModel: "models/unet/base.safetensors"}
+				item := model.SampleJobItem{CheckpointFilename: model.BaseCheckpointFilename}
+
+				result, err := executor.substituteWorkflow(template, job, item)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result).NotTo(HaveKey("2"))
+			})
+
+			It("keeps the lora_loader (and requires a lora path) for real checkpoint items", func() {
+				job := model.SampleJob{ID: "j", BaseModel: "models/unet/base.safetensors"}
+				item := model.SampleJobItem{CheckpointFilename: "ckpt-step1.safetensors", LoraModelPath: "loras/x.safetensors", StrengthModel: 1, StrengthClip: 1}
+
+				result, err := executor.substituteWorkflow(template, job, item)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(result).To(HaveKey("2"))
+
+				item.LoraModelPath = ""
+				_, err = executor.substituteWorkflow(template, job, item)
+				Expect(err).To(HaveOccurred())
+			})
+
+			It("encodes no strength params in the base item's output filename", func() {
+				item := model.SampleJobItem{CheckpointFilename: model.BaseCheckpointFilename, PromptName: "p", Steps: 20, CFG: 7, SamplerName: "euler", Scheduler: "simple", Seed: 1, StrengthModel: 1, StrengthClip: 1}
+				Expect(executor.generateOutputFilename(item, FilenameDimensions{LoRA: true})).NotTo(ContainSubstring("strength"))
+				item.CheckpointFilename = "ckpt.safetensors"
+				Expect(executor.generateOutputFilename(item, FilenameDimensions{LoRA: true})).To(ContainSubstring("strength_model"))
+			})
+
+			It("resolves no model path for a base item", func() {
+				job := model.SampleJob{ID: "j", BaseModel: "models/unet/base.safetensors"}
+				item := model.SampleJobItem{CheckpointFilename: model.BaseCheckpointFilename}
+				resolved, retryable, err := executor.resolveItemModelPaths(job, item)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(retryable).To(BeFalse())
+				Expect(resolved.LoraModelPath).To(BeEmpty())
+			})
+
+			It("computes the base item's output path inside the base-model folder", func() {
+				dir := fileformat.StudyOutputDir("run", "study", "loras/base.safetensors")
+				p, err := executor.getOutputPath(dir, model.BaseCheckpointFilename, "a.png")
+				Expect(err).ToNot(HaveOccurred())
+				Expect(p).To(HaveSuffix("run/study/base/__base__.safetensors/a.png"))
+			})
+		})
+
 		// AC: BE: For LoRA jobs, unet_loader role uses job.BaseModel instead of item.ComfyUIModelPath
 		It("substitutes unet_loader with job.BaseModel for LoRA jobs", func() {
 			job := model.SampleJob{

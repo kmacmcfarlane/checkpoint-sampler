@@ -162,7 +162,7 @@ func (s *SampleJobsService) Create(ctx context.Context, p *gensamplejobs.CreateS
 	if p.BaseModel != nil {
 		baseModel = *p.BaseModel
 	}
-	job, err := s.svc.Create(
+	job, err := s.svc.CreateWithBaseImages(
 		p.TrainingRunName,
 		trainingRun.Checkpoints,
 		p.StudyID,
@@ -171,6 +171,7 @@ func (s *SampleJobsService) Create(ctx context.Context, p *gensamplejobs.CreateS
 		p.MissingOnly,
 		baseModel,
 		trainingRun.Kind,
+		p.IncludeBaseImages,
 	)
 	if err != nil {
 		if isNotFound(err) {

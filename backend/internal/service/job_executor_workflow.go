@@ -35,7 +35,81 @@ func (e *JobExecutor) substituteWorkflow(template model.WorkflowTemplate, job mo
 		}
 	}
 
+	// S-188: a base-model item renders the job's base model with no LoRA effect.
+	// Rather than needing a real LoRA file (at strength 0), the lora_loader nodes
+	// are bypassed: every input wired to a loader's output is rewired to the
+	// loader's own model/clip source, and the loader node is dropped.
+	if model.IsBaseCheckpoint(item.CheckpointFilename) {
+		for _, nodeID := range template.Roles[string(model.CSRoleLoraLoader)] {
+			if err := bypassLoraLoader(cloned, nodeID); err != nil {
+				return nil, fmt.Errorf("bypassing lora_loader node %s: %w", nodeID, err)
+			}
+		}
+	}
+
 	return cloned, nil
+}
+
+// bypassLoraLoader removes a LoRA loader node from the workflow graph (S-188).
+// The loader's output 0 (MODEL) is replaced by its "model" input source, and its
+// output 1 (CLIP, absent on model-only loaders) by its "clip" input source, in
+// every node input that references the loader. It fails when a needed source is
+// not a node reference or when a consumer uses an output the loader cannot pass
+// through.
+func bypassLoraLoader(workflow map[string]interface{}, loaderID string) error {
+	loader, ok := workflow[loaderID].(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("node %s is not a map", loaderID)
+	}
+	loaderInputs, _ := loader["inputs"].(map[string]interface{})
+	sources := map[int]interface{}{}
+	if v, ok := loaderInputs["model"]; ok {
+		sources[0] = v
+	}
+	if v, ok := loaderInputs["clip"]; ok {
+		sources[1] = v
+	}
+	for id, raw := range workflow {
+		if id == loaderID {
+			continue
+		}
+		node, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		inputs, ok := node["inputs"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		for key, val := range inputs {
+			ref, ok := val.([]interface{})
+			if !ok || len(ref) != 2 {
+				continue
+			}
+			if refID, _ := ref[0].(string); refID != loaderID {
+				continue
+			}
+			idx, ok := ref[1].(float64)
+			if !ok {
+				if n, isInt := ref[1].(int); isInt {
+					idx, ok = float64(n), true
+				}
+			}
+			if !ok {
+				return fmt.Errorf("node %s input %s has a non-numeric output index", id, key)
+			}
+			src, found := sources[int(idx)]
+			if !found {
+				return fmt.Errorf("node %s input %s uses output %d, which the loader cannot pass through", id, key, int(idx))
+			}
+			if _, isRef := src.([]interface{}); !isRef {
+				return fmt.Errorf("loader input for output %d is not a node reference", int(idx))
+			}
+			inputs[key] = src
+		}
+	}
+	delete(workflow, loaderID)
+	return nil
 }
 
 // substituteNode substitutes values in a workflow node based on its cs_role.
@@ -78,6 +152,11 @@ func (e *JobExecutor) substituteNode(workflow map[string]interface{}, original m
 			inputs["unet_name"] = item.ComfyUIModelPath
 		}
 	case model.CSRoleLoraLoader:
+		// S-188: base-model items bypass the loader afterwards (see
+		// substituteWorkflow), so there is no lora_name or strength to set.
+		if model.IsBaseCheckpoint(item.CheckpointFilename) {
+			return nil
+		}
 		// B-141: Validate that lora_name is non-empty before submitting to ComfyUI.
 		// An empty LoraModelPath indicates path matching failed during job creation or retry.
 		if item.LoraModelPath == "" {
@@ -270,6 +349,10 @@ func (e *JobExecutor) generateFilenamePrefixForJob(job model.SampleJob, item mod
 // select which S-157 swept dimensions are encoded so the executor produces the
 // exact filename the job-creation missing-only check expects.
 func (e *JobExecutor) generateOutputFilename(item model.SampleJobItem, dims FilenameDimensions) string {
+	if model.IsBaseCheckpoint(item.CheckpointFilename) {
+		// S-188: base-model images carry no LoRA strength params.
+		dims.LoRA = false
+	}
 	return GenerateOutputFilenameWithDims(item, dims)
 }
 

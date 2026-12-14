@@ -3,6 +3,16 @@ import { parseImagePath } from '../parseImagePath'
 import type { CheckpointInfo } from '../../api/types'
 
 describe('parseImagePath', () => {
+  // S-188: the base-model pseudo-checkpoint maps to the "base" checkpoint value
+  it('maps the base-model pseudo-checkpoint directory to checkpoint "base"', () => {
+    const checkpoints: CheckpointInfo[] = [
+      { filename: '__base__.safetensors', step_number: 0, has_samples: true },
+      { filename: 'lora-step00001000.safetensors', step_number: 1000, has_samples: true },
+    ]
+    expect(parseImagePath('__base__.safetensors/seed=1&_00001_.png', checkpoints)!.dimensions['checkpoint']).toBe('base')
+    expect(parseImagePath('lora-step00001000.safetensors/seed=1&_00001_.png', checkpoints)!.dimensions['checkpoint']).toBe('1000')
+  })
+
   it('parses a standard query-encoded image path', () => {
     const result = parseImagePath('checkpoint.safetensors/index=0&prompt_name=forest&seed=420&cfg=1&_00001_.png')
     expect(result).toEqual({

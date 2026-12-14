@@ -126,6 +126,68 @@ var _ = Describe("Scanner", func() {
 			})
 		})
 
+		// S-188: base-model images appear as a "base" checkpoint value.
+		Context("with base-model images", func() {
+			var tr model.TrainingRun
+			BeforeEach(func() {
+				tr = model.TrainingRun{
+					Name: "model",
+					Checkpoints: []model.Checkpoint{
+						{Filename: model.BaseCheckpointFilename, StepNumber: 0, HasSamples: true},
+						{Filename: "model-step00001000.safetensors", StepNumber: 1000, HasSamples: true},
+						{Filename: "model-step00002000.safetensors", StepNumber: 2000, HasSamples: true},
+					},
+				}
+				fs.files["/samples/"+model.BaseCheckpointFilename] = []string{
+					"prompt=p&seed=1&_00001_.png",
+				}
+				fs.files["/samples/model-step00001000.safetensors"] = []string{
+					"prompt=p&seed=1&strength_model=0.80&strength_clip=0.80&_00001_.png",
+					"prompt=p&seed=1&strength_model=1.00&strength_clip=1.00&_00001_.png",
+				}
+				fs.files["/samples/model-step00002000.safetensors"] = []string{
+					"prompt=p&seed=1&strength_model=0.80&strength_clip=0.80&_00001_.png",
+				}
+			})
+
+			It("reports a 'base' checkpoint value sorted before the numeric steps", func() {
+				result, err := scanner.ScanTrainingRun(tr, "")
+				Expect(err).NotTo(HaveOccurred())
+				for _, d := range result.Dimensions {
+					if d.Name == "checkpoint" {
+						Expect(d.Values).To(Equal([]string{"base", "1000", "2000"}))
+					}
+				}
+			})
+
+			It("repeats the single base image across the strength tuples of the real checkpoints, sharing one file", func() {
+				result, err := scanner.ScanTrainingRun(tr, "")
+				Expect(err).NotTo(HaveOccurred())
+
+				var base []model.Image
+				for _, img := range result.Images {
+					if img.Dimensions["checkpoint"] == "base" {
+						base = append(base, img)
+					}
+				}
+				Expect(base).To(HaveLen(2))
+				for _, img := range base {
+					Expect(img.RelativePath).To(Equal(model.BaseCheckpointFilename + "/prompt=p&seed=1&_00001_.png"))
+					Expect(img.Dimensions).To(HaveKey("strength_model"))
+					Expect(img.Dimensions).To(HaveKey("strength_clip"))
+				}
+				Expect(base[0].Dimensions["strength_model"]).NotTo(Equal(base[1].Dimensions["strength_model"]))
+				Expect(result.Images).To(HaveLen(5))
+			})
+
+			It("scans unchanged when there are no base images", func() {
+				tr.Checkpoints = tr.Checkpoints[1:]
+				result, err := scanner.ScanTrainingRun(tr, "")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Images).To(HaveLen(3))
+			})
+		})
+
 		Context("skipping checkpoints without samples", func() {
 			It("only scans checkpoints with HasSamples=true", func() {
 				tr := model.TrainingRun{

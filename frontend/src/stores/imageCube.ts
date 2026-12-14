@@ -20,6 +20,8 @@ function sortDimensionValues(values: string[], type: 'int' | 'string'): string[]
     sorted.sort((a, b) => {
       const ai = parseInt(a, 10)
       const bi = parseInt(b, 10)
+      // S-188: the non-numeric "base" checkpoint value sorts before the numbers.
+      if (isNaN(ai) !== isNaN(bi)) return isNaN(ai) ? -1 : 1
       if (isNaN(ai) || isNaN(bi)) return a.localeCompare(b)
       return ai - bi
     })

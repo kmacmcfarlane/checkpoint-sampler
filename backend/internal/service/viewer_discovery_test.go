@@ -553,6 +553,45 @@ var _ = Describe("ViewerDiscoveryService", func() {
 				Expect(runs[0].StudyOutputDir).To(Equal("my-lora/study-abc/sd15"))
 			})
 
+			// S-188: the __base__ pseudo-checkpoint joins every run of its study.
+			It("attaches the base-model pseudo-checkpoint to the runs of its study, sorted first", func() {
+				fs.subdirs["/samples"] = []string{"my-lora"}
+				fs.subdirs["/samples/my-lora"] = []string{"study-abc"}
+				fs.subdirs["/samples/my-lora/study-abc"] = []string{"sd15"}
+				fs.subdirs["/samples/my-lora/study-abc/sd15"] = []string{
+					"my-lora-step00001000.safetensors",
+					"__base__.safetensors",
+					"my-lora-step00002000.safetensors",
+				}
+				svc = service.NewViewerDiscoveryService(fs, "/samples", logger)
+
+				runs, err := svc.DiscoverViewable()
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(runs).To(HaveLen(1))
+				Expect(runs[0].Name).To(Equal("my-lora/study-abc/sd15/my-lora"))
+				Expect(runs[0].Checkpoints).To(HaveLen(3))
+				Expect(runs[0].Checkpoints[0].Filename).To(Equal("__base__.safetensors"))
+				Expect(runs[0].Checkpoints[1].StepNumber).To(Equal(1000))
+				Expect(runs[0].Checkpoints[2].StepNumber).To(Equal(2000))
+			})
+
+			It("does not turn a base-only folder into a run, and leaves other base models alone", func() {
+				fs.subdirs["/samples"] = []string{"my-lora"}
+				fs.subdirs["/samples/my-lora"] = []string{"study-abc"}
+				fs.subdirs["/samples/my-lora/study-abc"] = []string{"sd15", "sdxl"}
+				fs.subdirs["/samples/my-lora/study-abc/sd15"] = []string{"__base__.safetensors"}
+				fs.subdirs["/samples/my-lora/study-abc/sdxl"] = []string{"my-lora-step00001000.safetensors"}
+				svc = service.NewViewerDiscoveryService(fs, "/samples", logger)
+
+				runs, err := svc.DiscoverViewable()
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(runs).To(HaveLen(1))
+				Expect(runs[0].StudyOutputDir).To(Equal("my-lora/study-abc/sdxl"))
+				Expect(runs[0].Checkpoints).To(HaveLen(1))
+			})
+
 			It("handles multiple base models under the same study", func() {
 				fs.subdirs["/samples"] = []string{"my-lora"}
 				fs.subdirs["/samples/my-lora"] = []string{"study-abc"}

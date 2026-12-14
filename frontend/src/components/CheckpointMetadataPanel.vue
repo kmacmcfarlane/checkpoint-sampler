@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { NDrawer, NDrawerContent } from 'naive-ui'
 import type { CheckpointInfo } from '../api/types'
 import { apiClient } from '../api/client'
+import { BASE_CHECKPOINT_FILENAME } from '../composables/parseImagePath'
 
 const props = defineProps<{
   checkpoints: CheckpointInfo[]
@@ -83,7 +84,10 @@ function onMouseUp() {
 
 /** Checkpoints sorted by step number descending (highest first). */
 const sortedCheckpoints = computed(() => {
-  return [...props.checkpoints].sort((a, b) => b.step_number - a.step_number)
+  // S-188: the base-model pseudo-checkpoint has no safetensors metadata to show.
+  return props.checkpoints
+    .filter((c) => c.filename !== BASE_CHECKPOINT_FILENAME)
+    .sort((a, b) => b.step_number - a.step_number)
 })
 
 /** Sorted metadata keys for display. */
@@ -97,8 +101,8 @@ watch(
   () => props.checkpoints,
   (cps) => {
     if (cps.length > 0) {
-      const highest = [...cps].sort((a, b) => b.step_number - a.step_number)[0]
-      selectCheckpoint(highest)
+      const highest = cps.filter((c) => c.filename !== BASE_CHECKPOINT_FILENAME).sort((a, b) => b.step_number - a.step_number)[0]
+      if (highest) selectCheckpoint(highest)
     } else {
       selectedCheckpoint.value = null
       metadata.value = null

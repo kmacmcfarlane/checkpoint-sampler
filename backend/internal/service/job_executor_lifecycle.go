@@ -429,6 +429,12 @@ func (e *JobExecutor) processNextItem() {
 func (e *JobExecutor) resolveItemModelPaths(job model.SampleJob, item model.SampleJobItem) (model.SampleJobItem, bool, error) {
 	isLoRA := job.BaseModel != ""
 
+	// S-188: base-model items need no checkpoint or LoRA file; the job's base
+	// model is resolved at substitution time.
+	if model.IsBaseCheckpoint(item.CheckpointFilename) {
+		return item, false, nil
+	}
+
 	if isLoRA {
 		if item.LoraModelPath != "" || e.loraMatcher == nil {
 			return item, false, nil

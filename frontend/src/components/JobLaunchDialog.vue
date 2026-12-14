@@ -105,6 +105,11 @@ const clearExisting = ref(false)
 // Whether to generate only missing samples (skip existing output files)
 const missingOnly = ref(false)
 
+// S-188: LoRA runs only — also render the study's cells once with no LoRA effect
+// on the base model. Checked by default; hidden for checkpoint runs, which have
+// no separate base model.
+const includeBaseImages = ref(true)
+
 // Validation preview state
 const validationResult = ref<ValidationResult | null>(null)
 const validating = ref(false)
@@ -936,7 +941,16 @@ const imagesPerCheckpoint = computed(() =>
   selectedStudyDetail.value?.images_per_checkpoint ?? 0
 )
 
-const totalImages = computed(() => targetedCheckpointCount.value * imagesPerCheckpoint.value)
+// S-188: base-model images are one extra set of study cells (no strength dimension).
+const baseImageCount = computed(() =>
+  isLoraRun.value && includeBaseImages.value && targetedCheckpointCount.value > 0
+    ? imagesPerCheckpoint.value
+    : 0,
+)
+
+const totalImages = computed(
+  () => targetedCheckpointCount.value * imagesPerCheckpoint.value + baseImageCount.value,
+)
 
 // S-153: Whether the computed total exceeds the configured maximum. Only enforced
 // once the limit has been fetched from the backend (> 0) and a total is computed.
@@ -1317,6 +1331,7 @@ function resetForm() {
   selectedCheckpoints.value = new Set()
   clearExisting.value = false
   missingOnly.value = false
+  includeBaseImages.value = true
   showAllRuns.value = true
   prefillActive.value = false
   prefillProtected.value = false
@@ -1528,6 +1543,10 @@ async function doSubmit() {
     // S-148: Include base_model for LoRA jobs
     if (isLoraRun.value && selectedBaseModel.value) {
       payload.base_model = selectedBaseModel.value
+    }
+    // S-188: base-model images are only offered for LoRA runs.
+    if (isLoraRun.value) {
+      payload.include_base_images = includeBaseImages.value
     }
 
     if (selectedRunHasSamples.value) {
@@ -1776,6 +1795,17 @@ async function doSubmit() {
         />
       </div>
 
+      <!-- S-188: base-model images — LoRA runs only (checkpoint runs have no separate base model) -->
+      <div v-if="isLoraRun" class="form-field" data-testid="include-base-images-field">
+        <NCheckbox
+          :checked="includeBaseImages"
+          data-testid="include-base-images-checkbox"
+          @update:checked="includeBaseImages = $event"
+        >
+          Include base model images
+        </NCheckbox>
+      </div>
+
       <!-- Checkpoint validation status list — shown when training run + study are selected and validation completes.
            Matches the validate-style display from the main controls slideout (checkmark/warning icons, found/expected counts).
            For runs with existing samples, checkboxes allow selecting checkpoints for regeneration.
@@ -1911,6 +1941,9 @@ async function doSubmit() {
           <strong>Checkpoints to generate:</strong> {{ targetedCheckpointCount === totalCheckpoints ? 'All' : targetedCheckpointCount }}
         </p>
         <p><strong>Images per checkpoint:</strong> {{ imagesPerCheckpoint }}</p>
+        <p v-if="baseImageCount > 0" data-testid="base-images-count">
+          <strong>Base model images:</strong> {{ baseImageCount }}
+        </p>
         <p class="total-images"><strong>Total images:</strong> {{ totalImages }}</p>
         <p
           v-if="exceedsItemLimit"

@@ -4,6 +4,9 @@ import type { CheckpointInfo, ScanImage } from '../api/types'
  * Batch suffix pattern: _NNNNN_ at the end of a filename (before extension).
  * This is a ComfyUI batch counter and is not treated as a dimension.
  */
+/** S-188: directory name of the base-model pseudo-checkpoint (see backend model.BaseCheckpointFilename). */
+export const BASE_CHECKPOINT_FILENAME = '__base__.safetensors'
+
 const BATCH_PATTERN = /_(\d+)_$/
 
 /**
@@ -67,7 +70,8 @@ export function parseImagePath(
   if (checkpoints) {
     const cp = checkpoints.find((c) => c.filename === checkpointDir)
     if (cp) {
-      dimensions['checkpoint'] = String(cp.step_number)
+      // S-188: the base-model pseudo-checkpoint is the "base" value.
+      dimensions['checkpoint'] = cp.filename === BASE_CHECKPOINT_FILENAME ? 'base' : String(cp.step_number)
     }
   }
 

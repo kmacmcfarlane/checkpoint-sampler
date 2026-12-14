@@ -253,6 +253,14 @@ func (s *SampleJobService) Get(id string) (model.SampleJob, error) {
 // trainingRunKind indicates whether this is a checkpoint or LoRA training run.
 // Workflow template, VAE, text encoder, and shift are read from the study definition.
 func (s *SampleJobService) Create(trainingRunName string, checkpoints []model.Checkpoint, studyID string, checkpointFilenames []string, clearExisting bool, missingOnly bool, baseModel string, trainingRunKind model.TrainingRunKind) (model.SampleJob, error) {
+	return s.CreateWithBaseImages(trainingRunName, checkpoints, studyID, checkpointFilenames, clearExisting, missingOnly, baseModel, trainingRunKind, false)
+}
+
+// CreateWithBaseImages is Create plus S-188's includeBaseImages option: for a
+// LoRA run, the job also renders the study's cells once with no LoRA effect on
+// the job's base model (see model.BaseCheckpointFilename). It is ignored for
+// checkpoint runs, which have no separate base model.
+func (s *SampleJobService) CreateWithBaseImages(trainingRunName string, checkpoints []model.Checkpoint, studyID string, checkpointFilenames []string, clearExisting bool, missingOnly bool, baseModel string, trainingRunKind model.TrainingRunKind, includeBaseImages bool) (model.SampleJob, error) {
 	s.logger.WithFields(logrus.Fields{
 		"training_run_name":     trainingRunName,
 		"study_id":              studyID,
@@ -372,6 +380,12 @@ func (s *SampleJobService) Create(trainingRunName string, checkpoints []model.Ch
 		imagesPerCheckpoint = study.ImagesPerCheckpoint()
 	}
 	totalItems := len(checkpoints) * imagesPerCheckpoint
+	// S-188: base-model images are only meaningful for LoRA runs and only when
+	// the job has checkpoints; one extra set of cells (no strength dimension).
+	includeBase := includeBaseImages && isLoRA && len(checkpoints) > 0
+	if includeBase {
+		totalItems += study.ImagesPerCheckpoint()
+	}
 
 	// S-153: Reject jobs whose total work items exceed the configured maximum.
 	// This guards against an unbounded Cartesian product (checkpoints ×
@@ -433,6 +447,9 @@ func (s *SampleJobService) Create(trainingRunName string, checkpoints []model.Ch
 		return model.SampleJob{}, err
 	}
 	items := s.expandJobItems(jobID, checkpoints, study, isLoRA, promptTexts)
+	if includeBase {
+		items = append(items, s.expandBaseItems(jobID, study, promptTexts)...)
+	}
 	s.logger.WithFields(logrus.Fields{
 		"sample_job_id": jobID,
 		"item_count":    len(items),
@@ -455,7 +472,12 @@ func (s *SampleJobService) Create(trainingRunName string, checkpoints []model.Ch
 		// everything.
 		studyOutputDir := fileformat.StudyOutputDir(trainingRunName, study.Name, baseModel)
 		for _, item := range items {
-			outputFilename := GenerateOutputFilenameWithDims(item, fnDims)
+			itemDims := fnDims
+			if model.IsBaseCheckpoint(item.CheckpointFilename) {
+				// S-188: base images carry no LoRA strength params.
+				itemDims.LoRA = false
+			}
+			outputFilename := GenerateOutputFilenameWithDims(item, itemDims)
 			outputPath := filepath.Join(s.sampleDir, studyOutputDir, filepath.Base(item.CheckpointFilename), outputFilename)
 			if s.fileChecker.FileExists(outputPath) {
 				skipped++
@@ -652,6 +674,15 @@ func (s *SampleJobService) expandJobItems(jobID string, checkpoints []model.Chec
 	}
 
 	return items
+}
+
+// expandBaseItems generates the S-188 base-model items: the study's cells
+// (prompt x seed x cfg x steps x sampler/scheduler x resolution x VAE x text
+// encoder x shift) once, on the pseudo-checkpoint model.BaseCheckpointFilename,
+// with no LoRA strength dimension. The executor renders them with the LoRA
+// loader bypassed.
+func (s *SampleJobService) expandBaseItems(jobID string, study model.Study, promptTexts []string) []model.SampleJobItem {
+	return s.expandJobItems(jobID, []model.Checkpoint{{Filename: model.BaseCheckpointFilename}}, study, false, promptTexts)
 }
 
 // Start transitions a pending job to running status.

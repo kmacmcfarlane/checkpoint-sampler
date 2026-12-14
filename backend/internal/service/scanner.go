@@ -113,6 +113,10 @@ func (s *Scanner) ScanTrainingRun(tr model.TrainingRun, studyName string) (*mode
 
 		// Checkpoint dimension value — tracked only after confirming the directory exists.
 		checkpointValue := strconv.Itoa(cp.StepNumber)
+		if model.IsBaseCheckpoint(cp.Filename) {
+			// S-188: base-model images show as a "base" value of the checkpoint dimension.
+			checkpointValue = model.BaseCheckpointDimensionValue
+		}
 
 		// Track checkpoint dimension value
 		if dimValues["checkpoint"] == nil {
@@ -209,13 +213,74 @@ func (s *Scanner) ScanTrainingRun(tr model.TrainingRun, studyName string) (*mode
 		}).Warn("no checkpoint sample directories found for training run; returning empty results")
 	}
 
+	// S-188: base-model images are stored once, without the LoRA strength
+	// dimensions, so replicate each across the dimension tuples the real
+	// checkpoints have (the files stay shared; only the cells repeat).
+	var baseKeys []string
+	var realDims []map[string]string
+	for key, entry := range imageMap {
+		if entry.image.Dimensions["checkpoint"] == model.BaseCheckpointDimensionValue {
+			baseKeys = append(baseKeys, key)
+		} else {
+			realDims = append(realDims, entry.image.Dimensions)
+		}
+	}
+	for _, baseKey := range baseKeys {
+		baseEntry := imageMap[baseKey]
+		var missing []string
+		for name := range dimValues {
+			if _, has := baseEntry.image.Dimensions[name]; !has {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) == 0 || len(realDims) == 0 {
+			continue
+		}
+		sort.Strings(missing)
+		tuples := make(map[string]map[string]string)
+		for _, dims := range realDims {
+			tuple := make(map[string]string, len(missing))
+			complete := true
+			for _, name := range missing {
+				v, has := dims[name]
+				if !has {
+					complete = false
+					break
+				}
+				tuple[name] = v
+			}
+			if complete {
+				tuples[buildDedupKey(tuple)] = tuple
+			}
+		}
+		if len(tuples) == 0 {
+			continue
+		}
+		delete(imageMap, baseKey)
+		for _, tuple := range tuples {
+			merged := make(map[string]string, len(baseEntry.image.Dimensions)+len(tuple))
+			for k, v := range baseEntry.image.Dimensions {
+				merged[k] = v
+			}
+			for k, v := range tuple {
+				merged[k] = v
+			}
+			img := baseEntry.image
+			img.Dimensions = merged
+			imageMap[buildDedupKey(merged)] = imageEntry{image: img, batchNum: baseEntry.batchNum}
+		}
+	}
+
 	// Collect images
 	images := make([]model.Image, 0, len(imageMap))
 	for _, entry := range imageMap {
 		images = append(images, entry.image)
 	}
 	sort.Slice(images, func(i, j int) bool {
-		return images[i].RelativePath < images[j].RelativePath
+		if images[i].RelativePath != images[j].RelativePath {
+			return images[i].RelativePath < images[j].RelativePath
+		}
+		return buildDedupKey(images[i].Dimensions) < buildDedupKey(images[j].Dimensions)
 	})
 
 	// Build dimension list
@@ -323,6 +388,13 @@ func sortValues(vals []string, dimType model.DimensionType) {
 		sort.Slice(vals, func(i, j int) bool {
 			vi, ei := strconv.Atoi(vals[i])
 			vj, ej := strconv.Atoi(vals[j])
+			// S-188: the non-numeric "base" checkpoint value sorts before numbers.
+			if ei != nil && ej == nil {
+				return vals[i] == model.BaseCheckpointDimensionValue
+			}
+			if ei == nil && ej != nil {
+				return vals[j] != model.BaseCheckpointDimensionValue
+			}
 			if ei != nil || ej != nil {
 				return vals[i] < vals[j]
 			}

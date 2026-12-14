@@ -380,6 +380,11 @@ export interface CreateSampleJobPayload {
   missing_only?: boolean
   /** Base model path for LoRA jobs (required when training run kind is 'lora'). */
   base_model?: string
+  /**
+   * S-188: LoRA runs only. When true, the job also renders the study's cells once
+   * with no LoRA effect on the base model, shown in the viewer as checkpoint "base".
+   */
+  include_base_images?: boolean
 }
 
 /** Workflow template summary. */

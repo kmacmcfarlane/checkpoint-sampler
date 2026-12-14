@@ -37,6 +37,22 @@ type TrainingRun struct {
 	ModifiedAt time.Time
 }
 
+// BaseCheckpointFilename is the pseudo-checkpoint directory name (S-188) that holds
+// the base-model images of a LoRA study: the same cells rendered with no LoRA
+// effect. It lives beside the real checkpoint directories in the study's
+// base-model folder and ends in ".safetensors" so existing discovery treats it
+// as a checkpoint directory.
+const BaseCheckpointFilename = "__base__.safetensors"
+
+// BaseCheckpointDimensionValue is the "checkpoint" dimension value the scanner
+// reports for the base-model images.
+const BaseCheckpointDimensionValue = "base"
+
+// IsBaseCheckpoint reports whether name is the base-model pseudo-checkpoint.
+func IsBaseCheckpoint(name string) bool {
+	return name == BaseCheckpointFilename
+}
+
 // Checkpoint represents a single .safetensors checkpoint file within a training run.
 type Checkpoint struct {
 	// Filename is the checkpoint filename (without directory path).

@@ -161,6 +161,12 @@ the id as an opaque string obtained from `TrainingRunResponse.id` and must not a
 | `stop`         | `POST /api/v1/sample-jobs/{id}/stop`          | `SampleJobResponse`   | `not_found`, `invalid_state`                                |
 | `resume`       | `POST /api/v1/sample-jobs/{id}/resume`        | `SampleJobResponse`   | `not_found`, `invalid_state`, `service_unavailable`         |
 | `retry_failed` | `POST /api/v1/sample-jobs/{id}/retry-failed`  | `SampleJobResponse`   | `not_found`, `invalid_state`, `service_unavailable`         |
+
+`create` payload notes: `include_base_images` (bool, default `false`, S-188) is for LoRA runs only and is ignored for
+checkpoint runs. When true, the job gets one extra set of items (the study's cells without the LoRA strength dimension,
+counted once in `total_items`) on the `__base__.safetensors` pseudo-checkpoint, rendered on the job's `base_model` with the
+workflow's `lora_loader` bypassed (no LoRA file needed). With `missing_only`, base images already on disk are skipped.
+See `docs/filesystem.md` for where they are stored.
 | `delete`       | `DELETE /api/v1/sample-jobs/{id}`             | (204)                 | `not_found`, `internal_error`                               |
 
 - `list` is paginated via `limit` (default 50, max 200) and `offset` (default 0), ordered `created_at DESC, id DESC` (stable across pages). The response body is the bare jobs array (backward compatible); the total count across all pages is returned in the `X-Total-Count` header. List entries use `SampleJobSummaryResponse`, which omits the per-item Python `traceback` blobs — those are retained on the `show` endpoint (`SampleJobResponse`). The UI lazily prefetches older pages as the user scrolls.

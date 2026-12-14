@@ -1069,6 +1069,78 @@ var _ = Describe("SampleJobService", func() {
 				Expect(strengths).To(HaveKey("1.0-1.0"))
 			})
 
+			// S-188: base-model images.
+			Describe("base-model images (S-188)", func() {
+				var fileChecker *fakeOutputFileChecker
+				BeforeEach(func() {
+					fileChecker = newFakeOutputFileChecker()
+					svc.SetFileChecker(fileChecker)
+				})
+
+				baseItems := func(jobID string) []model.SampleJobItem {
+					var out []model.SampleJobItem
+					for _, item := range store.items[jobID] {
+						if model.IsBaseCheckpoint(item.CheckpointFilename) {
+							out = append(out, item)
+						}
+					}
+					return out
+				}
+
+				// AC: base cells are counted once per study + base model, not once per checkpoint
+				It("adds one set of base cells (no strength dimension) when requested", func() {
+					// 2 checkpoints x 2 strengths = 4, plus 1 base cell.
+					job, err := svc.CreateWithBaseImages("lora-run", checkpoints, "lora-study-1", nil, false, false, "base-model.safetensors", model.TrainingRunKindLoRA, true)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(job.TotalItems).To(Equal(5))
+					Expect(store.items[job.ID]).To(HaveLen(5))
+					Expect(baseItems(job.ID)).To(HaveLen(1))
+				})
+
+				It("adds no base items by default", func() {
+					job, err := svc.Create("lora-run", checkpoints, "lora-study-1", nil, false, false, "base-model.safetensors", model.TrainingRunKindLoRA)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(job.TotalItems).To(Equal(4))
+					Expect(baseItems(job.ID)).To(BeEmpty())
+				})
+
+				It("ignores the option for checkpoint runs", func() {
+					job, err := svc.CreateWithBaseImages("test-run", checkpoints, "study-1", nil, false, false, "", model.TrainingRunKindCheckpoint, true)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(baseItems(job.ID)).To(BeEmpty())
+				})
+
+				It("counts base cells toward the max-items limit", func() {
+					svc.SetMaxStudyItems(4)
+					_, err := svc.CreateWithBaseImages("lora-run", checkpoints, "lora-study-1", nil, false, false, "base-model.safetensors", model.TrainingRunKindLoRA, true)
+					Expect(err).To(HaveOccurred())
+				})
+
+				// AC: skip base images that already exist on disk (missing_only)
+				It("skips base images already on disk when missing_only is set", func() {
+					fn := service.GenerateOutputFilenameWithDims(model.SampleJobItem{
+						PromptName:  "prompt1",
+						Steps:       20,
+						CFG:         7.0,
+						SamplerName: "euler",
+						Scheduler:   "simple",
+						Seed:        42,
+					}, service.FilenameDimensions{})
+					fileChecker.existingFiles["/samples/lora-run/LoRA Study/base-model/__base__.safetensors/"+fn] = true
+
+					job, err := svc.CreateWithBaseImages("lora-run", checkpoints, "lora-study-1", nil, false, true, "base-model.safetensors", model.TrainingRunKindLoRA, true)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(baseItems(job.ID)).To(BeEmpty())
+					Expect(job.TotalItems).To(Equal(4))
+				})
+
+				It("keeps base items when missing_only is set and the base image is absent", func() {
+					job, err := svc.CreateWithBaseImages("lora-run", checkpoints, "lora-study-1", nil, false, true, "base-model.safetensors", model.TrainingRunKindLoRA, true)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(baseItems(job.ID)).To(HaveLen(1))
+				})
+			})
+
 			// S-181: steps must leave a main phase before a template's polish steps.
 			It("rejects steps not greater than the template's polish steps", func() {
 				study := loraStudy

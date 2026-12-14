@@ -5,6 +5,11 @@ Older entries are condensed to titles only — see git history for full details.
 
 ## Unreleased
 
+### S-188: base-model images in sample runs
+- Generate Samples has an "Include base model images" checkbox (checked by default) for LoRA runs; hidden for checkpoint runs, which have no separate base model. New optional `include_base_images` on the create-job payload. The image-count preview includes the base images
+- The job renders the study's cells once with no LoRA effect on the job's base model (prompt x seed x cfg x steps x sampler/scheduler x resolution x VAE x text encoder x shift; not per checkpoint or LoRA strength). The executor bypasses the workflow's `lora_loader` node(s) for these items, so no LoRA file is needed. `missing_only` skips base images already on disk; they count in the job's items and progress
+- Stored once per study + base model in `{run}/{study}/{base_model}/__base__.safetensors/`; existing studies are untouched. The viewer lists it as a `base` value of the checkpoint dimension (ordered first) for every run in that folder, repeated across the LoRA strength values, so each checkpoint can be compared with the untrained model in the grid/slider
+
 ### S-190: training-run dropdowns sorted newest first
 - The viewer's training-run and study dropdowns and the Generate Samples training-run dropdown list the newest runs first (new optional `modified_at` on `TrainingRunResponse`: newest checkpoint file mtime, or newest sample directory mtime for the viewer); typing still filters and keeps that order, undated runs go last
 

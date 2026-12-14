@@ -6174,6 +6174,107 @@ describe('JobLaunchDialog', () => {
       )
     })
 
+    // S-188: base-model images checkbox
+    describe('include base model images (S-188)', () => {
+      async function selectLoraRunAndStudy() {
+        mockGetCheckpointTrainingRuns.mockResolvedValue(allTrainingRunsWithLora)
+        mockListStudies.mockResolvedValue(allStudiesWithLora)
+        mockGetBaseModels.mockResolvedValue({ models: unetModels })
+        mockCreateSampleJob.mockResolvedValue({ id: 'job-1', status: 'pending' })
+        const wrapper = mount(JobLaunchDialog, {
+          props: { show: true },
+          global: { stubs: { Teleport: true } },
+        })
+        await flushPromises()
+        const selects = wrapper.findAllComponents(NSelect)
+        await selects[0].vm.$emit('update:value', runLora.id)
+        await flushPromises()
+        await selects[1].vm.$emit('update:value', 'lora-study-1')
+        await flushPromises()
+        const baseModelSelect = wrapper
+          .findAllComponents(NSelect)
+          .find((s) => s.element.closest('[data-testid="base-model-field"]'))
+        await baseModelSelect!.vm.$emit('update:value', 'flux1-dev.safetensors')
+        await nextTick()
+        return wrapper
+      }
+
+      async function submit(wrapper: ReturnType<typeof mount>) {
+        const submitButton = wrapper.findAllComponents(NButton).find((b) => b.text().includes('Generate'))
+        await submitButton!.trigger('click')
+        await flushPromises()
+      }
+
+      // AC: checkbox is shown for LoRA runs and checked by default
+      it('shows the checkbox, checked by default, for LoRA runs', async () => {
+        const wrapper = await selectLoraRunAndStudy()
+        const field = wrapper.find('[data-testid="include-base-images-field"]')
+        expect(field.exists()).toBe(true)
+        expect(field.findComponent(NCheckbox).props('checked')).toBe(true)
+        expect(field.text()).toContain('Include base model images')
+      })
+
+      // AC: non-LoRA runs have no separate base model, so the checkbox is hidden
+      it('hides the checkbox for checkpoint runs and omits include_base_images', async () => {
+        mockGetCheckpointTrainingRuns.mockResolvedValue(allTrainingRunsWithLora)
+        mockListStudies.mockResolvedValue(allStudiesWithLora)
+        mockCreateSampleJob.mockResolvedValue({ id: 'job-1', status: 'pending' })
+        const wrapper = mount(JobLaunchDialog, {
+          props: { show: true },
+          global: { stubs: { Teleport: true } },
+        })
+        await flushPromises()
+        const selects = wrapper.findAllComponents(NSelect)
+        await selects[0].vm.$emit('update:value', runEmpty.id)
+        await flushPromises()
+        await selects[1].vm.$emit('update:value', 'lora-study-1')
+        await flushPromises()
+        expect(wrapper.find('[data-testid="include-base-images-field"]').exists()).toBe(false)
+
+        await submit(wrapper)
+        expect(mockCreateSampleJob).toHaveBeenCalled()
+        expect(mockCreateSampleJob.mock.calls[0][0]).not.toHaveProperty('include_base_images')
+      })
+
+      // AC: payload carries include_base_images=true by default
+      it('sends include_base_images: true by default', async () => {
+        const wrapper = await selectLoraRunAndStudy()
+        await submit(wrapper)
+        expect(mockCreateSampleJob).toHaveBeenCalledWith(
+          expect.objectContaining({ base_model: 'flux1-dev.safetensors', include_base_images: true }),
+        )
+      })
+
+      it('sends include_base_images: false when unchecked', async () => {
+        const wrapper = await selectLoraRunAndStudy()
+        await wrapper
+          .find('[data-testid="include-base-images-field"]')
+          .findComponent(NCheckbox)
+          .vm.$emit('update:checked', false)
+        await nextTick()
+        await submit(wrapper)
+        expect(mockCreateSampleJob).toHaveBeenCalledWith(
+          expect.objectContaining({ include_base_images: false }),
+        )
+      })
+
+      // AC: the image-count preview includes the base images when checked
+      it('adds one set of study cells to the total image count when checked', async () => {
+        const wrapper = await selectLoraRunAndStudy()
+        // loraStudy has 1 image per checkpoint; the run has 2 checkpoints.
+        const total = () => wrapper.find('.total-images').text()
+        expect(wrapper.find('[data-testid="base-images-count"]').exists()).toBe(true)
+        const withBase = Number(total().replace(/\D/g, ''))
+        await wrapper
+          .find('[data-testid="include-base-images-field"]')
+          .findComponent(NCheckbox)
+          .vm.$emit('update:checked', false)
+        await nextTick()
+        expect(wrapper.find('[data-testid="base-images-count"]').exists()).toBe(false)
+        expect(withBase - Number(total().replace(/\D/g, ''))).toBe(1)
+      })
+    })
+
     // AC: LoRA runs require base model selection to submit
     it('disables submit button when LoRA run has no base model selected', async () => {
       mockGetCheckpointTrainingRuns.mockResolvedValue(allTrainingRunsWithLora)

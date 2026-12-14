@@ -75,6 +75,14 @@ New jobs output into a hierarchy scoped by training run and study. This scopes s
 {sample_dir}/{sanitized_training_run_name}/{study_name}/{base_model_name}/{lora_checkpoint.safetensors}/
 ```
 
+**Base-model images (S-188).** A LoRA job created with `include_base_images=true` also renders the study's cells with no LoRA effect on the job's base model. They are stored once, in a pseudo-checkpoint directory inside the base-model directory, next to the real LoRA checkpoint directories:
+
+```
+{sample_dir}/{sanitized_training_run_name}/{study_name}/{base_model_name}/__base__.safetensors/
+```
+
+The directory holds the same files as a checkpoint directory (query-encoded PNGs, `.json` sidecars, `thumbnails/`), but the filenames carry **no** `strength_model`/`strength_clip` params: one image per prompt x seed x cfg x steps x sampler/scheduler x resolution x VAE x text encoder x shift cell, not one per checkpoint or LoRA strength. The name ends in `.safetensors` so existing discovery treats it as a checkpoint directory; viewer discovery attaches it to every run found in the same base-model directory instead of listing it as a run of its own, and the scanner reports its images as checkpoint value `base` (ordered before the numeric steps), repeating each across the strength tuples of the real checkpoints. Studies without this directory behave exactly as before.
+
 The directory level uses the study's **display name** (`study.Name`), not the study's database UUID. Like training run names, study names are not slash-sanitized here — they are expected to be a single path segment.
 
 A manifest file is written to capture the full job configuration. It lands in
@@ -124,7 +132,7 @@ sample_dir: ~/ai/outputs/stable-diffusion/comfyui/
             └── ...
 ```
 
-**LoRA job** (shared base model + per-checkpoint LoRA), with the extra `base_model_name` level:
+**LoRA job** (shared base model + per-checkpoint LoRA), with the extra `base_model_name` level (and the optional `__base__.safetensors/` base-model images directory, S-188):
 
 ```
 sample_dir: ~/ai/outputs/stable-diffusion/comfyui/
@@ -132,6 +140,8 @@ sample_dir: ~/ai/outputs/stable-diffusion/comfyui/
     └── My Study/
         └── flux1-dev/                     ← base_model_name (extension stripped)
             ├── manifest.json              ← job manifest (inside the base-model dir, per B-162)
+            ├── __base__.safetensors/      ← base-model images (no LoRA), only with include_base_images
+            │   └── prompt_name=forest_portals&seed=420&cfg=1&_00001_.png
             └── my-flux-lora-step00001000.safetensors/
                 ├── prompt_name=forest_portals&seed=420&cfg=1&_00001_.png
                 ├── prompt_name=forest_portals&seed=420&cfg=1&_00001_.json

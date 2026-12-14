@@ -44,6 +44,23 @@ describe('useImageCubeStore', () => {
     setActivePinia(createPinia())
   })
 
+  // S-188: the viewer shows base-model images as a "base" checkpoint value, ordered first
+  it('orders a live-added "base" checkpoint value before the numeric checkpoint steps', () => {
+    const store = useImageCubeStore()
+    const mk = (cp: string) =>
+      img({ relative_path: `run/cp=${cp}.png`, dimensions: { checkpoint: cp, seed: '1' } })
+    store.setScanResult({
+      images: [mk('2000'), mk('1000')],
+      dimensions: [
+        { name: 'checkpoint', type: 'int', values: ['1000', '2000'] },
+        { name: 'seed', type: 'int', values: ['1'] },
+      ],
+    })
+    store.addImage(mk('base'))
+    expect(store.dimensions.find((d) => d.name === 'checkpoint')?.values).toEqual(['base', '1000', '2000'])
+    expect(store.images).toHaveLength(3)
+  })
+
   // ── Dimension / axis mapping ────────────────────────────────────────────
   describe('dimension and axis mapping', () => {
     // AC2: dimension/axis mapping — setScanResult seeds roles and filter modes

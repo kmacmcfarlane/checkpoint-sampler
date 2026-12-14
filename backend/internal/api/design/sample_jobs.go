@@ -373,5 +373,8 @@ var CreateSampleJobPayload = Type("CreateSampleJobPayload", func() {
 	Attribute("missing_only", Boolean, "When true, only generate samples that are missing on disk (skips items whose output file already exists)", func() {
 		Default(false)
 	})
+	Attribute("include_base_images", Boolean, "S-188: LoRA runs only. When true, the job also renders the study's cells once with no LoRA effect on the base model, stored in the base-model folder under the __base__.safetensors pseudo-checkpoint. Ignored for checkpoint runs.", func() {
+		Default(false)
+	})
 	Required("training_run_name", "study_id")
 })
