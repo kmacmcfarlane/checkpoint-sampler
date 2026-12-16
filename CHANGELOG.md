@@ -5,6 +5,10 @@ Older entries are condensed to titles only — see git history for full details.
 
 ## Unreleased
 
+### S-196: ai-toolkit checkpoint naming and the Ideogram 4.6 LoRA template
+- Checkpoint discovery recognises ai-toolkit names: `<run>_000000450.safetensors` (underscore plus exactly 9 digits = step) groups with the final `<run>.safetensors` into one training run. Existing `-step<N>` and `-NNNNNN` handling is unchanged
+- New workflow template `workflows/ideogram46-lora-12.json` (Ideogram 4.6 bf16, LoRA bypass, CFG-free `BasicGuider`, 12 steps) documented in `docs/workflows.md`
+
 ### Docs: studies are reusable templates
 - `docs/usage.md` explains that a study is a reusable template applied to any run's checkpoints (axes multiply; base model via strength 0 or S-188; viewer axes; adding values with only-missing), and `docs/workflows.md` tabulates the CFG axis semantics of the Ideogram templates
 

@@ -1,0 +1,189 @@
+{
+  "1": {
+    "inputs": {
+      "unet_name": "ideogram-4.6/ideogram_4.6_bf16.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Ideogram 4.6 DiT (bf16)",
+      "cs_role": "unet_loader"
+    }
+  },
+  "3": {
+    "inputs": {
+      "lora_name": "ideogram4/my-lora.safetensors",
+      "strength_model": 1.0,
+      "model": [
+        "1",
+        0
+      ]
+    },
+    "class_type": "LoraLoaderBypassModelOnly",
+    "_meta": {
+      "title": "Load LoRA (bypass, model only)",
+      "cs_role": "lora_loader"
+    }
+  },
+  "4": {
+    "inputs": {
+      "clip_name": "qwen/qwen3vl_8b_bf16.safetensors",
+      "type": "ideogram4",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load Qwen3-VL text encoder (bf16)",
+      "cs_role": "clip_loader"
+    }
+  },
+  "5": {
+    "inputs": {
+      "vae_name": "flux/flux2-vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load Flux2 VAE",
+      "cs_role": "vae_loader"
+    }
+  },
+  "6": {
+    "inputs": {
+      "text": "{\"high_level_description\":\"A placeholder image.\",\"style_description\":{\"aesthetics\":\"neutral\"},\"compositional_deconstruction\":{\"background\":\"plain grey backdrop\",\"elements\":[]}}",
+      "clip": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Positive prompt (JSON caption)",
+      "cs_role": "positive_prompt",
+      "cs_prompt_json_path": "high_level_description"
+    }
+  },
+  "8": {
+    "inputs": {
+      "width": 1024,
+      "height": 1024,
+      "batch_size": 1
+    },
+    "class_type": "EmptyFlux2LatentImage",
+    "_meta": {
+      "title": "Empty latent",
+      "cs_role": "latent_image"
+    }
+  },
+  "9": {
+    "inputs": {
+      "steps": 12,
+      "width": 1024,
+      "height": 1024,
+      "mu": 1.25,
+      "std": 2.25,
+      "alpha": 0.25
+    },
+    "class_type": "Ideogram4Scheduler",
+    "_meta": {
+      "title": "Ideogram 4.6 scheduler (12 steps, mu 1.25, std 2.25, alpha 0.25)",
+      "cs_role": [
+        "sampler",
+        "latent_image"
+      ]
+    }
+  },
+  "11": {
+    "inputs": {
+      "noise_seed": 0
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "Noise",
+      "cs_role": "sampler"
+    }
+  },
+  "12": {
+    "inputs": {
+      "sampler_name": "euler"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "Sampler",
+      "cs_role": "sampler"
+    }
+  },
+  "15": {
+    "inputs": {
+      "noise": [
+        "11",
+        0
+      ],
+      "guider": [
+        "14",
+        0
+      ],
+      "sampler": [
+        "12",
+        0
+      ],
+      "sigmas": [
+        "9",
+        0
+      ],
+      "latent_image": [
+        "8",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "Sample"
+    }
+  },
+  "18": {
+    "inputs": {
+      "samples": [
+        "15",
+        0
+      ],
+      "vae": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE Decode"
+    }
+  },
+  "19": {
+    "inputs": {
+      "filename_prefix": "ComfyUI",
+      "images": [
+        "18",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image",
+      "cs_role": "save_image"
+    }
+  },
+  "14": {
+    "inputs": {
+      "model": [
+        "3",
+        0
+      ],
+      "conditioning": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "BasicGuider",
+    "_meta": {
+      "title": "Guider (CFG-free, Ideogram 4.6)"
+    }
+  }
+}

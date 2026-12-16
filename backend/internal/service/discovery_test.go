@@ -107,6 +107,64 @@ var _ = Describe("DiscoveryService", func() {
 				map[string]time.Time{}, "m", time.Time{}),
 		)
 
+		Context("ai-toolkit checkpoint naming (S-196)", func() {
+			const r17 = "r17-i46-smoke-cos1f-lr1e-4-seed7-1456-adapter-ds-v0.3"
+
+			It("groups _<9 digits> files and the final file into one run with steps 20, 40 and final", func() {
+				dir := "ideogram46/" + r17 + "/"
+				fs.files["/loras"] = []string{
+					dir + r17 + "_000000020.safetensors",
+					dir + r17 + "_000000040.safetensors",
+					dir + r17 + ".safetensors",
+				}
+				discovery = service.NewDiscoveryService(fs, []string{"/loras"}, nil, "/samples", logger)
+
+				runs, err := discovery.Discover()
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(runs).To(HaveLen(1))
+				Expect(runs[0].Name).To(Equal("ideogram46/" + r17 + "/" + r17))
+				cps := runs[0].Checkpoints
+				Expect(cps).To(HaveLen(3))
+				steps := make([]int, len(cps))
+				for i, cp := range cps {
+					steps[i] = cp.StepNumber
+				}
+				// The final file is resolved by the existing final-step logic (not -1).
+				Expect(steps[0]).To(Equal(20))
+				Expect(steps[1]).To(Equal(40))
+				Expect(steps[2]).To(BeNumerically(">=", 40))
+				Expect(cps[2].Filename).To(Equal(r17 + ".safetensors"))
+			})
+
+			It("leaves a name ending in _12345 (not 9 digits) unchanged", func() {
+				fs.files["/loras"] = []string{"run_12345.safetensors", "run_000000020.safetensors"}
+				discovery = service.NewDiscoveryService(fs, []string{"/loras"}, nil, "/samples", logger)
+
+				runs, err := discovery.Discover()
+
+				Expect(err).NotTo(HaveOccurred())
+				names := []string{}
+				for _, r := range runs {
+					names = append(names, r.Name)
+				}
+				Expect(names).To(ConsistOf("run_12345", "run"))
+			})
+
+			It("keeps existing -step and -NNNNNN behaviour", func() {
+				fs.files["/loras"] = []string{"a-step00000100.safetensors", "b-000200.safetensors"}
+				discovery = service.NewDiscoveryService(fs, []string{"/loras"}, nil, "/samples", logger)
+
+				runs, err := discovery.Discover()
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(runs).To(HaveLen(2))
+				for _, r := range runs {
+					Expect(r.Name).To(BeElementOf("a", "b"))
+				}
+			})
+		})
+
 		Context("suffix stripping and grouping", func() {
 			It("groups checkpoint files by base name after stripping step suffix", func() {
 				fs.files["/checkpoints"] = []string{

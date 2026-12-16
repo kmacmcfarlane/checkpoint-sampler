@@ -20,6 +20,10 @@ var stepSuffixPattern = regexp.MustCompile(`-step(\d+)$`)
 // epochSuffixPattern matches -<exactly 6 digits> at the end of a base name.
 var epochSuffixPattern = regexp.MustCompile(`-(\d{6})$`)
 
+// aiToolkitSuffixPattern matches _<exactly 9 digits> at the end of a base name
+// (ai-toolkit: <run>_000000450.safetensors; the final file is plain <run>.safetensors).
+var aiToolkitSuffixPattern = regexp.MustCompile(`_(\d{9})$`)
+
 // CheckpointFileSystem defines filesystem operations needed by the discovery service.
 type CheckpointFileSystem interface {
 	ListSafetensorsFiles(root string) ([]string, error)
@@ -291,6 +295,12 @@ func stripCheckpointSuffixes(filename string) string {
 		return name
 	}
 
+	// Remove ai-toolkit suffix: _<NNNNNNNNN> (exactly 9 digits)
+	if loc := aiToolkitSuffixPattern.FindStringIndex(name); loc != nil {
+		name = name[:loc[0]]
+		return name
+	}
+
 	return name
 }
 
@@ -315,6 +325,14 @@ func extractStepNumber(filename string) int {
 
 	// Try epoch suffix: -<NNNNNN>
 	if m := epochSuffixPattern.FindStringSubmatch(name); m != nil {
+		n, err := strconv.Atoi(m[1])
+		if err == nil {
+			return n
+		}
+	}
+
+	// Try ai-toolkit suffix: _<NNNNNNNNN>
+	if m := aiToolkitSuffixPattern.FindStringSubmatch(name); m != nil {
 		n, err := strconv.Atoi(m[1])
 		if err == nil {
 			return n
